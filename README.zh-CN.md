@@ -63,6 +63,17 @@ Copy-Item -Recurse -Force anti-hype-audit\skills\skill-cli-scout "$HOME\.agents\
 
 ---
 
+## 项目结构
+
+```text
+anti-hype-audit/
+├── skills/
+│   ├── anti-hype-audit/     # 深度防噱头验货 Skill（安全拉取/扫描、SQLite 持久化、评分与报告模板）
+│   └── skill-cli-scout/     # 近期热门 Skill & CLI 发现 Skill（GitHub/HN 搜索、去噪、SQLite 去重）
+├── tests/                   # 单元测试与安全回归测试
+└── .github/workflows/       # Linux + Windows CI
+```
+
 ## 开发与测试
 
 ```bash

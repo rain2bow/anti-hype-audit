@@ -63,6 +63,17 @@ Use anti-hype-audit to inspect https://github.com/owner/repo (or ./tool.zip). Te
 
 ---
 
+## Repository Structure
+
+```text
+anti-hype-audit/
+├── skills/
+│   ├── anti-hype-audit/     # Deep anti-hype audit skill (safe ingest/scan, SQLite store, scoring & report templates)
+│   └── skill-cli-scout/     # Trending skill & CLI discovery skill (GitHub/HN search, noise filter, SQLite dedupe)
+├── tests/                   # Unit & security regression tests
+└── .github/workflows/       # Linux + Windows CI
+```
+
 ## Tests
 
 ```bash
