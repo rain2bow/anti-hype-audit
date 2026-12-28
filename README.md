@@ -75,7 +75,7 @@ Requires Python 3.8+ (standard library only for bundled scripts) and `git` for G
 ### Option 1: Copy into your Agent Skills directory (Recommended)
 
 ```bash
-git clone https://github.com/<your-username>/anti-hype-audit.git
+git clone https://github.com/rain2bow/anti-hype-audit.git
 cp -r anti-hype-audit/skills/anti-hype-audit ~/.agents/skills/
 ```
 
@@ -84,7 +84,7 @@ Depending on your agent runtime, place `skills/anti-hype-audit` in its skills fo
 ### Option 2: Install via `skills` CLI
 
 ```bash
-npx skills add <your-username>/anti-hype-audit -g
+npx skills add rain2bow/anti-hype-audit -g
 ```
 
 ---

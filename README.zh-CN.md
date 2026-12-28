@@ -75,7 +75,7 @@
 ### 方式一：直接复制到全局 Skills 目录（推荐）
 
 ```bash
-git clone https://github.com/<your-username>/anti-hype-audit.git
+git clone https://github.com/rain2bow/anti-hype-audit.git
 cp -r anti-hype-audit/skills/anti-hype-audit ~/.agents/skills/
 ```
 
@@ -84,7 +84,7 @@ cp -r anti-hype-audit/skills/anti-hype-audit ~/.agents/skills/
 ### 方式二：通过 `skills` CLI 安装
 
 ```bash
-npx skills add <your-username>/anti-hype-audit -g
+npx skills add rain2bow/anti-hype-audit -g
 ```
 
 ---
