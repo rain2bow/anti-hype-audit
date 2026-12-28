@@ -25,7 +25,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Syntax check bundled scripts
-        run: python -m py_compile skills/anti-hype-audit/scripts/ingest_target.py skills/anti-hype-audit/scripts/static_scan.py skills/anti-hype-audit/scripts/audit_store.py
+        run: python -m py_compile skills/anti-hype-audit/scripts/ingest_target.py skills/anti-hype-audit/scripts/static_scan.py skills/anti-hype-audit/scripts/audit_store.py skills/skill-cli-scout/scripts/discover.py
 
       - name: Run unit and security regression tests
         run: python -m unittest discover -s tests -v

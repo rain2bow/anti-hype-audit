@@ -22,9 +22,13 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILL_DIR = REPO_ROOT / "skills" / "anti-hype-audit"
 SCRIPTS_DIR = SKILL_DIR / "scripts"
+SCOUT_DIR = REPO_ROOT / "skills" / "skill-cli-scout"
+SCOUT_SCRIPTS_DIR = SCOUT_DIR / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
+sys.path.insert(0, str(SCOUT_SCRIPTS_DIR))
 
 import audit_store  # noqa: E402
+import discover  # noqa: E402
 import ingest_target  # noqa: E402
 import static_scan  # noqa: E402
 
@@ -304,6 +308,10 @@ class TestStaticScan(unittest.TestCase):
         self.assertEqual(repo_report["safety_gate"], "PASS")
         self.assertEqual(repo_report["llm_sdk_referencing_files"], [])
         self.assertGreaterEqual(repo_report["file_counts"].get("test_code", 0), 1)
+        self.assertEqual(len(repo_report["skill_validation"]), 2)
+        for sk in repo_report["skill_validation"]:
+            self.assertTrue(sk["frontmatter_valid"], msg=f"Invalid skill: {sk}")
+            self.assertEqual(sk["broken_relative_links"], [], msg=f"Broken links in {sk['path']}")
 
 
 class TestAuditStore(unittest.TestCase):
@@ -484,6 +492,60 @@ class TestAuditStore(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         err_obj = json.loads(proc.stderr)
         self.assertEqual(err_obj["status"], "error")
+
+
+class TestSkillCliScout(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_query_builder_noise_filter_and_classifier(self) -> None:
+        qs_both = discover.build_github_queries("both", 500, "2026-09-28", "created", [], [])
+        self.assertEqual(len(qs_both), 4)
+        self.assertTrue(all("stars:>=500" in q and "created:>=2026-09-28" in q for _, q in qs_both))
+
+        qs_skills = discover.build_github_queries("skills", 200, "2026-11-28", "pushed", ["rust"], ["ai"])
+        self.assertTrue(all("pushed:>=2026-11-28" in q and "topic:ai" in q and "rust" in q for _, q in qs_skills))
+
+        noisy, _ = discover.is_noise_repo("awesome-agent-skills", "A curated list of links", True)
+        self.assertTrue(noisy)
+        clean, _ = discover.is_noise_repo("anti-hype-audit", "Evidence-first Agent Skill for repo auditing", True)
+        self.assertFalse(clean)
+
+        self.assertEqual(discover.classify_repo("my-skill", "Agent skill with SKILL.md", ["agent-skills"], {"skill_topic"}), "skill")
+        self.assertEqual(discover.classify_repo("fast-cli", "Command-line linter", ["cli"], {"cli_topic"}), "cli")
+        self.assertEqual(discover.classify_repo("agent-cli", "CLI tool and Claude skill", ["cli", "agent-skills"], {"cli_topic", "skill_topic"}), "hybrid")
+
+    @unittest.skipIf(audit_store.sqlite3 is None, "sqlite3 unavailable in this embedded Python interpreter")
+    def test_load_audited_from_audit_db_dedupe(self) -> None:
+        db_path = self.tmp / "audit.db"
+        conn = audit_store.connect_db(db_path)
+        try:
+            p = self.tmp / "a.json"
+            p.write_text(json.dumps({
+                "target_key": "github:Rain2bow/Demo-Repo@main:skills/demo",
+                "target_name": "Demo-Repo",
+                "archetype": "agent_skill",
+                "baseline_name": "Vanilla prompt",
+                "b_score": 5.0,
+                "c_score": 7.5,
+                "a_oob": 7.0,
+                "runnability": 8.0,
+                "run_status": "VERIFIED_PASS",
+                "grade": "S",
+                "confidence": "High",
+                "tldr": "Good skill.",
+            }), encoding="utf-8")
+            audit_store.cmd_save_audit(conn, p)
+        finally:
+            conn.close()
+
+        audited, warn = discover.load_audited_from_db(str(db_path))
+        self.assertIsNone(warn)
+        self.assertIn("rain2bow/demo-repo", audited)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+{
+  "sources": ["github"],
+  "min_stars": 500,
+  "days": 90,
+  "time_field": "created",
+  "scope": "both",
+  "keywords": [],
+  "topics": [],
+  "exclude_awesome": true,
+  "limit": 20,
+  "per_query": 30
+}
