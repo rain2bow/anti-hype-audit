@@ -6,7 +6,7 @@ Use this structure for final Markdown reports saved to disk. Write in the user's
 # 反噱头深度审计报告：<Target Name>
 
 > **审计对象**：`<URL or archive/path>`  
-> **目标类型**：`<code_repo | agent_skill | hybrid_skill_tool | lightweight_script_or_demo | docs_or_prompt_only>`  
+> **目标原型**：`<research_framework | tool_or_app | agent_skill | wrapper_or_demo>`  
 > **审计时间**：`<YYYY-MM-DD>`  
 > **审计快照**：`<branch @ commit_sha / archive filename>`  
 > **证据覆盖与置信度**：`<说明哪些维度经源码+实测验证、哪些基准/运行因环境受阻未复现>`

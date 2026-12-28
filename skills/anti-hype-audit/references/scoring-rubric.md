@@ -49,9 +49,9 @@ Answers: *"How far ahead of reality is the author's marketing?"* (Independent of
 | Range | Band | Credibility Verdict |
 | :---: | :--- | :--- |
 | `ΔH <= 1.0` | **务实克制 (Grounded)** | Claims align with or understate reality (`A > C` → note `低调实干`) |
-| `1.0 < ΔH <= 2.5` | **轻微包装 (Mild Polish)** | Minor marketing optimism or localized gaps; mostly trustworthy |
-| `2.5 < ΔH <= 4.0` | **中度夸大 (Inflated)** | Noticeable gap; **do not trust marketing expectations**, judge only verified core |
-| `ΔH > 4.0` | **重度噱头 (Heavy Hype)** | Claims are severely detached from reality |
+| `1.0 < ΔH <= 1.5` | **轻微包装 (Mild Polish)** | Minor marketing optimism or localized gaps; still within credible threshold (`<= 1.5`) |
+| `1.5 < ΔH <= 3.0` | **中度夸大 (Inflated)** | Noticeable gap; **do not trust marketing expectations**, judge only verified core |
+| `ΔH > 3.0` | **重度噱头 (Heavy Hype)** | Claims are severely detached from reality |
 
 ### Metric 3: Promise Fulfillment Rate (`F`)
 Answers: *"Of the incremental gain the author promised (`C - B`), how much was actually delivered (`A - B`)?"*
@@ -62,6 +62,7 @@ Answers: *"Of the incremental gain the author promised (`C - B`), how much was a
   - `F = 0% (负提升)` — never emit confusing negative percentages.
 - If `C <= B` (author did not claim to beat the baseline, e.g., honest prototype):
   - `F = N/A (未宣称超越基线)` — avoids division by zero.
+- **Small-Denominator Stability Guard**: When `0 < C - B < 1.5`, a `±0.5` shift in `A` causes large swings in `F%`. Always interpret `F%` alongside the `[low–high]` interval on `A` and raw `ΔV` / `ΔH` rather than over-reading a single percentage.
 
 *Worked illustration:* `B = 3.0, C = 9.0, A = 5.0` → **`ΔV = +2.0` (有真实提升)**, **`ΔH = 4.0` (中重度夸大)**, **`F = 33%` (仅兑现 1/3 承诺)** → *"确实比传统方案好，但和宣传差距过大，绝不可按 9 分预期投入。"*
 
@@ -75,7 +76,7 @@ Split explicitly into:
    - `BLOCKED_ENV`: Could not run due to missing local dependency, paid API key, GPU, or dataset. **Crucial rule: `BLOCKED_ENV` lowers Confidence (`Medium`/`Low`), NEVER auto-penalizes `A` or `R` as "broken"!**
    - `BROKEN_OOB`: Deterministic crash, missing entry point, or platform failure confirmed on target OS/runtime.
    - *(For pure-Markdown Agent Skills: evaluate **Loadability & Actionability** — strict YAML frontmatter schema compliance, link integrity, clone/context weight, and operational clarity.)*
-2. **Operability Score (`R`, `0–10`)**: Combines observed runnability/loadability (`R1`) with setup/platform/lock-in/safety friction (`R2`).
+2. **Operability Score (`R`, `0–10`)**: Defined deterministically as **`R = round((R1 + R2) / 2, 1)`** (combining observed empirical runnability/loadability `R1` from Subagent D with prerequisite/platform/lock-in/safety operability `R2` from Subagent E):
    - `8.0–10.0`: Drop-in ready, clean install, safe defaults.
    - `6.0–7.5`: Usable with minor setup steps or documented caveats.
    - `4.0–5.5`: High friction (heavy deps, platform limits, cloud/license lock-in, or unsafe defaults requiring containerization).
@@ -91,9 +92,11 @@ Every report provides **both**:
 
 | Net Value Lift (`ΔV = A - B`) | Grounded / Credible (`ΔH <= 1.5`) | Inflated / Hyped (`ΔH > 1.5`) |
 | :--- | :--- | :--- |
-| **Significant Lift (`ΔV >= +2.0`)** | **S · 务实高价值**<br>`R >= 6`: 推荐直接使用；`R < 6`: 值得按前提配置/修复后用 | **A · 有真价值但宣传过头**<br>滤掉营销话术，仅按实际 `A` 预期采用（留意 `R` 门槛/坑） |
+| **Significant Lift (`ΔV >= +2.0`)** | **S · 务实高价值** *(requires `R >= 5.0`)*<br>`R >= 6.0`: 推荐直接使用；`5.0 <= R < 6.0`: 值得按前提配置后用；**`R < 5.0` 封顶为 B 级**（出厂不可直接推荐，另注修复前提下的 `A_pot` 潜力） | **A · 有真价值但宣传过头** *(requires `R >= 5.0`)*<br>滤掉营销话术，仅按实际 `A` 预期采用（`R < 5.0` 时降为 **B 级**并标明落地门槛） |
 | **Modest Lift (`+0.5 <= ΔV < +2.0`)** | **B · 小而诚实 · 特定场景可用**<br>定位克制，符合适用人群则值得按需用 | **C · 略有提升但宣传不可信**<br>兑现率低，勿按宣传投入；仅在缺更好方案时谨慎参考 |
 | **Flat or Negative (`ΔV < +0.5`)** | **D · 诚实半成品 / 实验参考**<br>作者未欺骗，但当前弱于基线，仅适合学习研究 | **F · 高噱头低价值 · 劝退避坑**<br>既夸大其词又不如传统方案，直接跳过 |
+
+*Runnability Cap Rule:* **`R < 5.0` caps the out-of-the-box Combined Grade at `B`** — a target that crashes out of the box or ships with unsafe defaults cannot receive an `S` or `A` out-of-the-box recommendation, even if its concept or working-env potential (`A_pot`) is strong. Always disclose `A_pot` and the exact precondition when this cap triggers.
 
 *Multi-Capability Variance Rule:* For large/multi-module repos (e.g., monorepos with both strong modules and broken/locked modules), **always compute per-capability B/C/A rows** and explicitly highlight the split rather than letting a single average hide the truth.
 

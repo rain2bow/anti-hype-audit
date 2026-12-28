@@ -3,17 +3,18 @@
 Use these templates when dispatching audit subagents in Phase 2.
 Every subagent **must** ground every claim in concrete evidence: `relative/path:line_range` or exact command + verbatim output. Unsupported adjectives are forbidden.
 
-## Dispatch Strategy (Adaptive)
+## Dispatch Strategy (Adaptive & Portable)
 
-- **Full 5-Agent Mode** (standard repos, tools, research frameworks, hybrid skill+code repos): Launch Subagents A, B, C, D, E in parallel.
-- **Compact 3-Agent Mode** (pure-Markdown skills or tiny single-script repos with `<= 3` prod code files and `<= 500` non-empty code lines):
+- **Full 5-Agent Mode** (standard repos, tools, research frameworks, multi-module projects): Launch Subagents A, B, C, D, E in parallel.
+- **Compact 3-Agent Mode** (pure-Markdown skills or compact utilities with `<= 10` prod code files and `<= 1,500` non-empty code lines):
   - Agent 1 = Tech + Completeness (A + B)
   - Agent 2 = Hype (`C vs A`) + Baseline Value & Operability (`B → A`, `R2`) (C + E)
   - Agent 3 = Empirical Verification & Runnability `R1` (D)
+- **Single-Agent Sequential Fallback** (when the host runtime does not support subagents, or when subagent quotas are exhausted): Execute the same 5 dimensions sequentially (`A → B → C → D → E`) in the main conversation, preserving the exact evidence contract (`file:line` and verbatim command output) for each section.
 
-Tool selection:
-- Subagents A, B, C, E: `TypeName: "research"` (read-only exploration).
-- Subagent D (Empirical Verification): `TypeName: "self"` (sandboxed command execution under Safety Pre-Gate).
+Runtime capability mapping:
+- Subagents A, B, C, E: **read-only exploration subagent** (file reading & search; no workspace writes required).
+- Subagent D (Empirical Verification): **sandboxed command-execution subagent** (runs L0–L3 checks strictly under the Safety Pre-Gate).
 
 ---
 
@@ -39,7 +40,7 @@ Hard Rules:
 
 ---
 
-## Subagent A: Tech & Architecture Auditor (`Role: "Tech Architecture Auditor"`)
+## Subagent A: Tech & Architecture Auditor
 
 Prompt focus:
 - **Mechanism Integrity**: Inspect entry points, core modules, data structures, dependencies, and control flow. Distinguish genuine engineering/domain substance from thin wrappers or generic prose.
@@ -54,7 +55,7 @@ Required Output Sections:
 
 ---
 
-## Subagent B: Completeness & Engineering Quality Auditor (`Role: "Completeness Quality Auditor"`)
+## Subagent B: Completeness & Engineering Quality Auditor
 
 Prompt focus:
 - Audit stubs/TODOs/mocks in critical paths, test authenticity, CI health, error handling, cross-platform hygiene, broken links, license consistency across root and subpackages, and security posture (default permissions, secrets, external calls).
@@ -68,7 +69,7 @@ Required Output Sections:
 
 ---
 
-## Subagent C: Hype & Claims-vs-Reality Auditor (`Role: "Hype Claims Auditor"`)
+## Subagent C: Hype & Claims-vs-Reality Auditor
 
 Prompt focus:
 - Read `references/hype-patterns.md` and `references/scoring-rubric.md` and apply the lens for `<Target Archetype>`.
@@ -84,7 +85,7 @@ Required Output Sections:
 
 ---
 
-## Subagent D: Empirical Verification & Runnability Runner (`Role: "Empirical Verification Runner"`)
+## Subagent D: Empirical Verification & Runnability Runner
 
 Prompt focus:
 - Review `safety_gate` findings first to separate true risks from test-fixture false positives; never run unsafe remote pipe scripts or mutate global environments.
@@ -103,7 +104,7 @@ Required Output Sections:
 
 ---
 
-## Subagent E: Baseline Value & Operability Auditor (`Role: "Baseline Value & Operability Auditor"`)
+## Subagent E: Baseline Value & Operability Auditor
 
 Prompt focus — **strictly separate Value from Operability**:
 1. **Part 1 — Named Baseline & Real Value (`B → A`, `ΔV = A - B`)**:

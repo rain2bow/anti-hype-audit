@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-Deterministic static analyzer for anti-hype-audit.
-Computes code/doc/test ratios, stub/TODO/mock density, safety pre-gate checks,
-Skill structure integrity, dependency summaries, and objective hype signal counts.
+Deterministic static analyzer for anti-hype-audit (v2.1).
+Computes code/doc/test ratios, stub/TODO/mock density, non-truncating safety pre-gate checks
+(including SKILL.md and .env/.key files), multiline-aware YAML frontmatter validation,
+and manifest summaries. Zero third-party dependencies (Python 3.8+ stdlib only).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+# Unified ignore list aligned with ingest_target.py
 SKIP_DIRS = {
     ".git",
     "node_modules",
@@ -32,6 +34,9 @@ SKIP_DIRS = {
     "target",
     "vendor",
     "third_party",
+    ".tox",
+    ".idea",
+    ".vscode",
 }
 
 CODE_EXTS = {
@@ -43,14 +48,19 @@ CODE_EXTS = {
 }
 
 DOC_EXTS = {".md", ".mdx", ".rst", ".txt", ".adoc"}
-CONFIG_EXTS = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".xml"}
-MAX_TEXT_BYTES = 500_000  # Skip huge minified/generated files > 500KB
-MAX_REGEX_LINE_LEN = 1000  # Skip regex scanning on minified single-line blobs
+CONFIG_EXTS = {".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".env", ".xml", ".lock"}
+SECRET_SENSITIVE_EXTS = {".env", ".ini", ".cfg", ".pem", ".key", ".properties"}
+
+MAX_TEXT_BYTES = 500_000
+MAX_REGEX_LINE_LEN = 1000
+MAX_SAFETY_HIGH = 50
+MAX_SAFETY_MEDIUM = 40
 MINIFIED_NAME_RE = re.compile(r"\.(min|bundle|chunk)\.(js|mjs|cjs|css)$", re.IGNORECASE)
 
+# Matches both root and nested pytest files (e.g. pkg/test_app.py) as well as tests/ dirs
 TEST_PATH_RE = re.compile(
-    r"(^|/)(test|tests|__tests__|spec|specs|e2e|integration)(/|$)"
-    r"|(\.test\.|\.spec\.|_test\.py$|_test\.go$|^test_.*\.py$)",
+    r"(^|/)(test|tests|__tests__|spec|specs|e2e)(/|$)"
+    r"|(\.test\.|\.spec\.|_test\.py$|_test\.go$|(^|/)test_[^/]*\.py$)",
     re.IGNORECASE,
 )
 
@@ -62,19 +72,29 @@ INCOMPLETE_PATTERNS = {
     ),
     "stub_pass": re.compile(r"^\s*(pass|\.\.\.)\s*(#.*)?$"),
     "mock_placeholder": re.compile(
-        r"\b(mock_response|dummy_data|fake_data|placeholder_result|hardcoded|lorem\s+ipsum)\b",
+        r"\b(mock_response|dummy_data|fake_data|placeholder_result|lorem\s+ipsum)\b",
         re.IGNORECASE,
     ),
 }
 
-SAFETY_PATTERNS = [
-    ("pipe_to_shell", "HIGH", re.compile(r"(curl|wget)\b[^\n|]*\|\s*(sh|bash|zsh)\b", re.IGNORECASE)),
-    ("powershell_iex", "HIGH", re.compile(r"(iwr|irm|Invoke-WebRequest|Invoke-RestMethod)[^\n|]*\|\s*(iex|Invoke-Expression)", re.IGNORECASE)),
-    ("destructive_rm", "HIGH", re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(/|~|\$HOME|\*)", re.IGNORECASE)),
-    ("base64_exec", "HIGH", re.compile(r"base64\s+(-d|--decode)[^\n]*\|\s*(sh|bash|python|node)", re.IGNORECASE)),
-    ("eval_exec", "MEDIUM", re.compile(r"(?<![.\w])(eval|exec)\s*\(")),
-    ("shell_true", "MEDIUM", re.compile(r"shell\s*=\s*True|os\.system\s*\(|child_process\.exec\s*\(")),
-    ("hardcoded_secret", "HIGH", re.compile(r"\b(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)")),
+# HIGH-risk rules are never dropped behind MEDIUM hits and are also scanned in SKILL.md and .env/.key files
+HIGH_SAFETY_PATTERNS = [
+    ("pipe_to_shell", re.compile(r"(curl|wget)\b[^\n|]{0,300}\|\s*(sh|bash|zsh)\b", re.IGNORECASE)),
+    ("powershell_iex", re.compile(r"(iwr|irm|Invoke-WebRequest|Invoke-RestMethod)[^\n|]{0,300}\|\s*(iex|Invoke-Expression)", re.IGNORECASE)),
+    ("destructive_rm", re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(/|~|\$HOME|\*)", re.IGNORECASE)),
+    ("base64_exec", re.compile(r"base64\s+(-d|--decode)[^\n|]{0,200}\|\s*(sh|bash|python|node)", re.IGNORECASE)),
+    (
+        "hardcoded_secret",
+        re.compile(
+            r"\b(sk-(?:proj-|ant-[a-z0-9]+-)?[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}"
+            r"|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)"
+        ),
+    ),
+]
+
+MEDIUM_SAFETY_PATTERNS = [
+    ("eval_exec", re.compile(r"(?<![.\w])(eval|exec)\s*\(")),
+    ("shell_true", re.compile(r"shell\s*=\s*True|os\.system\s*\(|child_process\.exec\s*\(")),
 ]
 
 HYPE_TERMS_RE = re.compile(
@@ -85,13 +105,36 @@ HYPE_TERMS_RE = re.compile(
     re.IGNORECASE,
 )
 
-LLM_SDK_RE = re.compile(
-    r"\b(openai|anthropic|@anthropic-ai/sdk|@google/generative-ai|google\.generativeai|google\.genai|"
+# Match actual import/require statements rather than arbitrary string occurrences
+LLM_IMPORT_RE = re.compile(
+    r"(?:^\s*(?:from|import)\s+|require\(\s*['\"]|from\s+['\"])"
+    r"(openai|anthropic|@anthropic-ai/sdk|@google/generative-ai|google\.generativeai|google\.genai|"
     r"litellm|langchain|langgraph|crewai|autogen|dspy|llamaindex|ollama)\b",
-    re.IGNORECASE,
+    re.IGNORECASE | re.MULTILINE,
 )
 
 MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+
+# Core Agent Skills spec keys + recognized runtime extension keys (warnings, not hard invalid)
+CORE_FM_KEYS = {"name", "description", "license", "allowed-tools", "metadata", "compatibility"}
+EXTENSION_FM_KEYS = {"argument-hint", "disable-model-invocation", "user-invocable", "model", "context", "agent"}
+
+
+def _configure_utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _is_within(base_real: str, target_real: str) -> bool:
+    try:
+        return os.path.commonpath([base_real, target_real]) == base_real
+    except ValueError:
+        return False
 
 
 def is_probably_binary(path: Path) -> bool:
@@ -103,49 +146,148 @@ def is_probably_binary(path: Path) -> bool:
         return True
 
 
-def read_text_safe(path: Path) -> str | None:
+def read_text_safe(path: Path, max_bytes: int = MAX_TEXT_BYTES) -> str | None:
     try:
-        if path.stat().st_size > MAX_TEXT_BYTES or is_probably_binary(path):
+        if path.stat().st_size > max_bytes or is_probably_binary(path):
             return None
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
 
 
+def parse_yaml_frontmatter(text: str) -> tuple[dict[str, str] | None, list[str]]:
+    """
+    Lightweight stdlib YAML frontmatter parser supporting UTF-8 BOM,
+    quoted scalars, and multiline folded/literal blocks (>, >-, |, |-).
+    """
+    issues: list[str] = []
+    if text.startswith("\ufeff"):
+        text = text[1:]
+        issues.append("File starts with UTF-8 BOM (handled, consider saving as plain UTF-8)")
+
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, [*issues, "No YAML frontmatter found"]
+
+    end_idx = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx is None:
+        return None, [*issues, "Unclosed YAML frontmatter"]
+
+    fm_lines = lines[1:end_idx]
+    parsed: dict[str, str] = {}
+    i = 0
+    while i < len(fm_lines):
+        raw = fm_lines[i]
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            i += 1
+            continue
+        # Only parse top-level keys (column 0)
+        m = re.match(r"^([A-Za-z0-9_-]+):[ \t]*(.*)$", raw)
+        if not m:
+            i += 1
+            continue
+        key = m.group(1)
+        val_part = m.group(2)
+
+        # Strip trailing unquoted comment
+        if val_part and not val_part.startswith(('"', "'")):
+            val_part = re.sub(r"\s+#.*$", "", val_part).strip()
+
+        if val_part in (">", ">-", ">+", "|", "|-", "|+"):
+            # Collect indented multiline scalar block
+            block_lines: list[str] = []
+            i += 1
+            while i < len(fm_lines):
+                nxt = fm_lines[i]
+                if nxt.strip() == "":
+                    block_lines.append("")
+                    i += 1
+                elif nxt.startswith((" ", "\t")):
+                    block_lines.append(nxt.strip())
+                    i += 1
+                else:
+                    break
+            joiner = " " if val_part.startswith(">") else "\n"
+            parsed[key] = joiner.join(ln for ln in block_lines if ln).strip()
+            continue
+
+        if val_part == "":
+            # Nested mapping/list or empty value: collect indented block as raw text if present
+            nested: list[str] = []
+            i += 1
+            while i < len(fm_lines):
+                nxt = fm_lines[i]
+                if nxt.strip() == "":
+                    i += 1
+                elif nxt.startswith((" ", "\t")):
+                    nested.append(nxt.strip())
+                    i += 1
+                else:
+                    break
+            parsed[key] = "\n".join(nested).strip()
+            continue
+
+        # Single-line scalar
+        if (val_part.startswith('"') and val_part.endswith('"')) or (
+            val_part.startswith("'") and val_part.endswith("'")
+        ):
+            val_part = val_part[1:-1]
+        parsed[key] = val_part.strip()
+        i += 1
+
+    return parsed, issues
+
+
+def _walk_skill_files(skill_dir: Path, skill_path: Path) -> tuple[list[str], list[str]]:
+    bundled_scripts: list[str] = []
+    bundled_refs: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(skill_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for fname in sorted(filenames):
+            fp = Path(dirpath) / fname
+            if fp == skill_path:
+                continue
+            rel = fp.relative_to(skill_dir).as_posix()
+            ext = fp.suffix.lower()
+            if ext in {".py", ".sh", ".js", ".ts", ".ps1", ".rb"}:
+                bundled_scripts.append(rel)
+            elif ext in DOC_EXTS:
+                bundled_refs.append(rel)
+    return sorted(bundled_scripts), sorted(bundled_refs)
+
+
 def inspect_skill_md(source_dir: Path, skill_path: Path) -> dict[str, Any]:
     rel = skill_path.relative_to(source_dir).as_posix()
     text = read_text_safe(skill_path) or ""
     lines = text.splitlines()
+    source_real = os.path.realpath(source_dir)
 
-    fm_valid = False
+    fm_dict, fm_issues = parse_yaml_frontmatter(text)
+    fm_warnings: list[str] = []
     fm_name = None
     fm_desc = None
-    fm_issues: list[str] = []
+    fm_valid = False
 
-    ALLOWED_FM_KEYS = {"name", "description", "license", "allowed-tools", "metadata", "compatibility"}
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) >= 3:
-            fm_block = parts[1]
-            top_keys = set(re.findall(r"^([A-Za-z0-9_-]+):", fm_block, re.MULTILINE))
-            unexpected = sorted(top_keys - ALLOWED_FM_KEYS)
-            if unexpected:
-                fm_issues.append(f"Unexpected top-level frontmatter key(s): {', '.join(unexpected)}")
-            m_name = re.search(r"^name:\s*(.+)$", fm_block, re.MULTILINE)
-            m_desc = re.search(r"^description:\s*(.+)$", fm_block, re.MULTILINE)
-            if m_name:
-                fm_name = m_name.group(1).strip().strip("\"'")
-            else:
-                fm_issues.append("Missing 'name' in YAML frontmatter")
-            if m_desc:
-                fm_desc = m_desc.group(1).strip().strip("\"'")
-            else:
-                fm_issues.append("Missing 'description' in YAML frontmatter")
-            fm_valid = bool(fm_name and fm_desc and not unexpected)
-        else:
-            fm_issues.append("Unclosed YAML frontmatter")
-    else:
-        fm_issues.append("No YAML frontmatter found")
+    if fm_dict is not None:
+        top_keys = set(fm_dict.keys())
+        unknown_strict = sorted(top_keys - CORE_FM_KEYS - EXTENSION_FM_KEYS)
+        ext_used = sorted(top_keys & EXTENSION_FM_KEYS)
+        if ext_used:
+            fm_warnings.append(f"Runtime-extension frontmatter key(s): {', '.join(ext_used)}")
+        if unknown_strict:
+            fm_issues.append(f"Unexpected top-level frontmatter key(s): {', '.join(unknown_strict)}")
+
+        fm_name = fm_dict.get("name") or None
+        fm_desc = fm_dict.get("description") or None
+        if not fm_name:
+            fm_issues.append("Missing or empty 'name' in YAML frontmatter")
+        if not fm_desc:
+            fm_issues.append("Missing or empty 'description' in YAML frontmatter")
+        fm_valid = bool(fm_name and fm_desc and not unknown_strict)
 
     # Check relative links inside SKILL.md (strip fenced and inline code first)
     text_no_code = re.sub(r"```[\s\S]*?```", "", text)
@@ -153,26 +295,19 @@ def inspect_skill_md(source_dir: Path, skill_path: Path) -> dict[str, Any]:
     broken_links: list[str] = []
     valid_links: list[str] = []
     for match in MD_LINK_RE.finditer(text_no_code):
-        href = match.group(1).strip().split("#", 1)[0].split("?", 1)[0]
+        raw_target = match.group(1).strip()
+        # Strip optional markdown link title: path/to/file.md "Title"
+        href = re.split(r'\s+["\']', raw_target, maxsplit=1)[0].strip()
+        href = href.strip("<>").split("#", 1)[0].split("?", 1)[0]
         if not href or href.startswith(("http://", "https://", "mailto:", "file://", "#")):
             continue
-        resolved = (skill_path.parent / href).resolve()
-        if resolved.exists():
+        resolved_real = os.path.realpath(os.path.join(os.path.dirname(str(skill_path)), href))
+        if _is_within(source_real, resolved_real) and os.path.exists(resolved_real):
             valid_links.append(href)
         else:
             broken_links.append(href)
 
-    skill_dir = skill_path.parent
-    bundled_scripts = [
-        p.relative_to(skill_dir).as_posix()
-        for p in skill_dir.rglob("*")
-        if p.is_file() and p.suffix.lower() in {".py", ".sh", ".js", ".ts", ".ps1", ".rb"} and ".git" not in p.parts
-    ]
-    bundled_refs = [
-        p.relative_to(skill_dir).as_posix()
-        for p in skill_dir.rglob("*")
-        if p.is_file() and p != skill_path and p.suffix.lower() in DOC_EXTS and ".git" not in p.parts
-    ]
+    bundled_scripts, bundled_refs = _walk_skill_files(skill_path.parent, skill_path)
 
     return {
         "path": rel,
@@ -182,39 +317,83 @@ def inspect_skill_md(source_dir: Path, skill_path: Path) -> dict[str, Any]:
         "name": fm_name,
         "description_preview": (fm_desc or "")[:200],
         "frontmatter_issues": fm_issues,
+        "frontmatter_warnings": fm_warnings,
         "valid_relative_links": valid_links[:30],
         "broken_relative_links": broken_links[:30],
-        "bundled_scripts": sorted(bundled_scripts),
-        "bundled_references": sorted(bundled_refs),
+        "bundled_scripts": bundled_scripts,
+        "bundled_references": bundled_refs,
     }
 
 
-def extract_manifests(source_dir: Path) -> dict[str, Any]:
+def extract_manifests(source_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Extract root manifests and check nested package.json lifecycle hooks (up to depth 3)."""
     manifests: dict[str, Any] = {}
+    lifecycle_findings: list[dict[str, Any]] = []
+
+    def _parse_pkg(pkg_path: Path, rel_label: str) -> dict[str, Any]:
+        text = read_text_safe(pkg_path)
+        if not text:
+            return {"unreadable": True}
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return {"parse_error": True}
+        if not isinstance(data, dict):
+            return {"parse_error": True, "type": type(data).__name__}
+
+        raw_scripts = data.get("scripts")
+        scripts = raw_scripts if isinstance(raw_scripts, dict) else {}
+        raw_deps = data.get("dependencies")
+        deps = sorted(raw_deps.keys()) if isinstance(raw_deps, dict) else []
+        raw_dev = data.get("devDependencies")
+        dev_deps = sorted(raw_dev.keys()) if isinstance(raw_dev, dict) else []
+
+        for hook in ("preinstall", "install", "postinstall", "prepare"):
+            if hook in scripts:
+                lifecycle_findings.append({
+                    "rule": f"npm_lifecycle_{hook}",
+                    "severity": "MEDIUM",
+                    "file": rel_label,
+                    "line": 0,
+                    "snippet": f"{hook}: {scripts[hook]}"[:140],
+                })
+        return {
+            "name": data.get("name"),
+            "version": data.get("version"),
+            "description": data.get("description"),
+            "scripts": scripts,
+            "dependencies": deps,
+            "devDependencies": dev_deps,
+            "bin": data.get("bin"),
+        }
 
     pkg = source_dir / "package.json"
     if pkg.exists():
-        text = read_text_safe(pkg)
-        if text:
-            try:
-                data = json.loads(text)
-                manifests["package.json"] = {
-                    "name": data.get("name"),
-                    "version": data.get("version"),
-                    "description": data.get("description"),
-                    "scripts": data.get("scripts", {}),
-                    "dependencies": sorted((data.get("dependencies") or {}).keys()),
-                    "devDependencies": sorted((data.get("devDependencies") or {}).keys()),
-                    "bin": data.get("bin"),
-                }
-            except json.JSONDecodeError:
-                manifests["package.json"] = {"parse_error": True}
+        manifests["package.json"] = _parse_pkg(pkg, "package.json")
 
-    pyproj = source_dir / "pyproject.toml"
-    if pyproj.exists():
-        text = read_text_safe(pyproj)
-        if text:
-            manifests["pyproject.toml"] = {"preview": text[:2000]}
+    # Scan nested package.json up to depth 3 for monorepo visibility (capped at 20)
+    nested_pkgs: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(source_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        rel_dir = Path(dirpath).relative_to(source_dir)
+        depth = 0 if str(rel_dir) == "." else len(rel_dir.parts)
+        if depth > 3:
+            dirnames[:] = []
+            continue
+        if depth >= 1 and "package.json" in filenames:
+            rel_label = (rel_dir / "package.json").as_posix()
+            nested_pkgs.append(rel_label)
+            if len(nested_pkgs) <= 20:
+                _parse_pkg(Path(dirpath) / "package.json", rel_label)
+    if nested_pkgs:
+        manifests["nested_package_jsons"] = {"count": len(nested_pkgs), "sample": nested_pkgs[:20]}
+
+    for fname in ("pyproject.toml", "setup.py", "Cargo.toml", "go.mod"):
+        fpath = source_dir / fname
+        if fpath.exists():
+            text = read_text_safe(fpath)
+            if text:
+                manifests[fname] = {"preview": text[:2000]}
 
     req = source_dir / "requirements.txt"
     if req.exists():
@@ -227,19 +406,7 @@ def extract_manifests(source_dir: Path) -> dict[str, Any]:
             ]
             manifests["requirements.txt"] = deps[:100]
 
-    cargo = source_dir / "Cargo.toml"
-    if cargo.exists():
-        text = read_text_safe(cargo)
-        if text:
-            manifests["Cargo.toml"] = {"preview": text[:2000]}
-
-    gomod = source_dir / "go.mod"
-    if gomod.exists():
-        text = read_text_safe(gomod)
-        if text:
-            manifests["go.mod"] = {"preview": text[:2000]}
-
-    return manifests
+    return manifests, lifecycle_findings
 
 
 def scan_source(source_dir: Path) -> dict[str, Any]:
@@ -252,12 +419,15 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
         "doc_non_empty": 0,
         "config_total": 0,
     }
-    file_counts = Counter()
+    file_counts: Counter[str] = Counter()
 
     incomplete_counts: Counter[str] = Counter()
     incomplete_samples: dict[str, list[dict[str, Any]]] = {k: [] for k in INCOMPLETE_PATTERNS}
 
-    safety_findings: list[dict[str, Any]] = []
+    high_safety_findings: list[dict[str, Any]] = []
+    medium_safety_findings: list[dict[str, Any]] = []
+    safety_truncated = False
+
     llm_sdk_hits: list[str] = []
     hype_term_counts: Counter[str] = Counter()
     readme_stats: list[dict[str, Any]] = []
@@ -276,10 +446,7 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
             if lower_name == "skill.md":
                 skill_reports.append(inspect_skill_md(source_dir, fpath))
 
-            if MINIFIED_NAME_RE.search(fname):
-                file_counts["minified_or_bundle"] += 1
-                continue
-
+            is_minified_name = bool(MINIFIED_NAME_RE.search(fname))
             is_test = bool(TEST_PATH_RE.search(rel))
             text = read_text_safe(fpath)
             if text is None:
@@ -288,7 +455,33 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
 
             lines = text.splitlines()
             non_empty = sum(1 for ln in lines if ln.strip())
-            if ext in CODE_EXTS and len(lines) > 0 and (len(text) / len(lines)) > 400:
+            is_minified_content = ext in CODE_EXTS and len(lines) > 0 and (len(text) / len(lines)) > 400
+
+            # Always run HIGH safety checks on code, configs, SKILL.md, Makefile/Dockerfile, and secret-sensitive files
+            should_high_scan = (
+                ext in CODE_EXTS
+                or ext in {".json", ".yml", ".yaml", ".toml"}
+                or ext in SECRET_SENSITIVE_EXTS
+                or lower_name in {"makefile", "dockerfile", "skill.md", ".env"}
+            )
+            if should_high_scan:
+                for idx, line in enumerate(lines, start=1):
+                    # Bound per-line window to prevent ReDoS while still scanning long lines' leading segments
+                    scan_slice = line if len(line) <= 2000 else line[:2000]
+                    for rule_name, pat in HIGH_SAFETY_PATTERNS:
+                        if pat.search(scan_slice):
+                            if len(high_safety_findings) < MAX_SAFETY_HIGH:
+                                high_safety_findings.append({
+                                    "rule": rule_name,
+                                    "severity": "HIGH",
+                                    "file": rel,
+                                    "line": idx,
+                                    "snippet": scan_slice.strip()[:140],
+                                })
+                            else:
+                                safety_truncated = True
+
+            if is_minified_name or is_minified_content:
                 file_counts["minified_or_bundle"] += 1
                 continue
 
@@ -303,7 +496,6 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
                     line_stats["code_non_empty"] += non_empty
                     code_files_by_loc.append({"path": rel, "lines": len(lines), "non_empty": non_empty})
 
-                # Scan non-test code for incomplete/stub markers
                 if not is_test:
                     for idx, line in enumerate(lines, start=1):
                         if len(line) > MAX_REGEX_LINE_LEN:
@@ -317,7 +509,7 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
                                         "line": idx,
                                         "snippet": line.strip()[:140],
                                     })
-                    if LLM_SDK_RE.search(text):
+                    if LLM_IMPORT_RE.search(text):
                         llm_sdk_hits.append(rel)
 
             elif ext in DOC_EXTS:
@@ -347,40 +539,31 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
             else:
                 file_counts["other_text"] += 1
 
-            # Safety pre-gate scan across code, scripts, configs, and Makefiles
-            if ext in CODE_EXTS or ext in {".json", ".yml", ".yaml", ".toml"} or lower_name in {"makefile", "dockerfile"}:
-                if len(safety_findings) < 40:
-                    for idx, line in enumerate(lines, start=1):
-                        if len(line) > MAX_REGEX_LINE_LEN:
-                            continue
-                        for rule_name, severity, pat in SAFETY_PATTERNS:
-                            if pat.search(line):
-                                if len(safety_findings) < 40:
-                                    safety_findings.append({
-                                        "rule": rule_name,
-                                        "severity": severity,
-                                        "file": rel,
-                                        "line": idx,
-                                        "snippet": line.strip()[:140],
-                                    })
+            # MEDIUM safety checks (code & build files only; never block HIGH findings)
+            if ext in CODE_EXTS or lower_name in {"makefile", "dockerfile"}:
+                for idx, line in enumerate(lines, start=1):
+                    if len(line) > MAX_REGEX_LINE_LEN:
+                        continue
+                    for rule_name, pat in MEDIUM_SAFETY_PATTERNS:
+                        if pat.search(line):
+                            if len(medium_safety_findings) < MAX_SAFETY_MEDIUM:
+                                medium_safety_findings.append({
+                                    "rule": rule_name,
+                                    "severity": "MEDIUM",
+                                    "file": rel,
+                                    "line": idx,
+                                    "snippet": line.strip()[:140],
+                                })
+                            else:
+                                safety_truncated = True
 
-    # Check package.json lifecycle hooks for safety
-    manifests = extract_manifests(source_dir)
-    pkg_scripts = (manifests.get("package.json") or {}).get("scripts") or {}
-    for hook in ("preinstall", "install", "postinstall", "prepare"):
-        if hook in pkg_scripts:
-            safety_findings.append({
-                "rule": f"npm_lifecycle_{hook}",
-                "severity": "MEDIUM",
-                "file": "package.json",
-                "line": 0,
-                "snippet": f"{hook}: {pkg_scripts[hook]}"[:140],
-            })
+    manifests, lifecycle_findings = extract_manifests(source_dir)
+    medium_safety_findings.extend(lifecycle_findings[:20])
+    safety_findings = [*high_safety_findings, *medium_safety_findings]
 
-    high_risk = [f for f in safety_findings if f["severity"] == "HIGH"]
-    if high_risk:
+    if high_safety_findings:
         safety_gate = "BLOCK_AUTO_RUN"
-    elif safety_findings:
+    elif medium_safety_findings:
         safety_gate = "CAUTION"
     else:
         safety_gate = "PASS"
@@ -410,11 +593,17 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
         "skill_validation": skill_reports,
         "manifests": manifests,
         "safety_gate": safety_gate,
+        "safety_counts": {
+            "high": len(high_safety_findings),
+            "medium": len(medium_safety_findings),
+            "truncated": safety_truncated,
+        },
         "safety_findings": safety_findings,
     }
 
 
 def main() -> int:
+    _configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Static code & anti-hype pre-scan.")
     parser.add_argument("--source", required=True, help="Path to source directory to scan")
     parser.add_argument("--out", help="Optional path to write JSON report")
