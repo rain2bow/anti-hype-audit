@@ -9,6 +9,7 @@ Zero third-party dependencies (Python 3.8+ stdlib only).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import inspect
 import json
 import os
@@ -162,7 +163,7 @@ def _rmtree_force(path: Path) -> None:
 
     def _clear_ro_and_retry(func: Any, p: str, _exc: Any) -> None:
         try:
-            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
             func(p)
         except OSError:
             pass
@@ -174,8 +175,27 @@ def _rmtree_force(path: Path) -> None:
         shutil.rmtree(path, onerror=_clear_ro_and_retry)
 
 
-def _copy_bounded(src: Any, dst: Any, remaining_bytes: int) -> int:
-    """Stream-copy bytes while strictly enforcing a hard byte limit."""
+def _file_sha256_short(path: Path, length: int = 16) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(COPY_CHUNK_SIZE)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()[:length]
+
+
+def _copy_bounded(
+    src: Any,
+    dst: Any,
+    remaining_bytes: int,
+    *,
+    archive_size: int | None = None,
+    already_streamed: int = 0,
+    kind: str = "archive",
+) -> int:
+    """Stream-copy bytes while strictly enforcing hard byte and decompression-ratio limits."""
     written = 0
     while True:
         to_read = min(COPY_CHUNK_SIZE, remaining_bytes - written + 1)
@@ -187,6 +207,9 @@ def _copy_bounded(src: Any, dst: Any, remaining_bytes: int) -> int:
         written += len(chunk)
         if written > remaining_bytes:
             raise ValueError(f"Uncompressed size exceeds {MAX_ARCHIVE_BYTES} bytes limit.")
+        total_out = already_streamed + written
+        if archive_size and total_out > 10 * 1024 * 1024 and (total_out / archive_size) > MAX_ARCHIVE_RATIO:
+            raise ValueError(f"Blocked suspected {kind} bomb (expansion ratio > {MAX_ARCHIVE_RATIO}x).")
         dst.write(chunk)
     return written
 
@@ -224,6 +247,8 @@ def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> list[str]:
                 raise ValueError(f"Blocked Zip Slip absolute path: {info.filename}")
 
             normalized = info.filename.replace("\\", "/")
+            if re.match(r"^[A-Za-z]:", normalized):
+                raise ValueError(f"Blocked Zip Slip drive-letter path: {info.filename}")
             target = os.path.realpath(os.path.join(dest_real, normalized))
             if not _is_within(dest_real, target, allow_equal=info.is_dir()):
                 raise ValueError(f"Blocked Zip Slip path traversal: {info.filename}")
@@ -234,12 +259,12 @@ def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> list[str]:
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 remaining = MAX_ARCHIVE_BYTES - streamed_bytes
                 with zf.open(info, "r") as src, open(target, "wb") as dst:
-                    written = _copy_bounded(src, dst, remaining)
+                    written = _copy_bounded(
+                        src, dst, remaining, archive_size=archive_size, already_streamed=streamed_bytes, kind="zip"
+                    )
                 streamed_bytes += written
                 if streamed_bytes > MAX_ARCHIVE_BYTES:
                     raise ValueError(f"Uncompressed size exceeds {MAX_ARCHIVE_BYTES} bytes limit.")
-                if streamed_bytes > 10 * 1024 * 1024 and (streamed_bytes / archive_size) > MAX_ARCHIVE_RATIO:
-                    raise ValueError(f"Blocked suspected zip bomb (expansion ratio > {MAX_ARCHIVE_RATIO}x).")
 
     return warnings
 
@@ -272,8 +297,8 @@ def _safe_extract_tar(archive_path: Path, dest_dir: Path) -> list[str]:
                 raise ValueError(f"Uncompressed size exceeds {MAX_ARCHIVE_BYTES} bytes limit.")
 
             normalized = member.name.replace("\\", "/")
-            if normalized.startswith("/"):
-                raise ValueError(f"Blocked Tar Slip absolute path: {member.name}")
+            if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+                raise ValueError(f"Blocked Tar Slip absolute/drive path: {member.name}")
 
             target = os.path.realpath(os.path.join(dest_real, normalized))
             if not _is_within(dest_real, target, allow_equal=member.isdir()):
@@ -287,10 +312,10 @@ def _safe_extract_tar(archive_path: Path, dest_dir: Path) -> list[str]:
                 if f is not None:
                     remaining = MAX_ARCHIVE_BYTES - streamed_bytes
                     with f, open(target, "wb") as dst:
-                        written = _copy_bounded(f, dst, remaining)
+                        written = _copy_bounded(
+                            f, dst, remaining, archive_size=archive_size, already_streamed=streamed_bytes, kind="tar"
+                        )
                     streamed_bytes += written
-                    if streamed_bytes > 10 * 1024 * 1024 and (streamed_bytes / archive_size) > MAX_ARCHIVE_RATIO:
-                        raise ValueError(f"Blocked suspected tar bomb (expansion ratio > {MAX_ARCHIVE_RATIO}x).")
 
     return warnings
 
@@ -537,11 +562,16 @@ def main() -> int:
         if gh:
             result["source_type"] = "github"
             result["github"] = gh
-            result["target_key"] = f"github:{gh['owner'].lower()}/{gh['repo'].lower()}"
+            branch = args.ref or gh["branch"]
+            tkey = f"github:{gh['owner'].lower()}/{gh['repo'].lower()}"
+            if branch:
+                tkey += f"@{branch}"
+            if gh.get("subpath"):
+                tkey += f":{gh['subpath'].strip('/')}"
+            result["target_key"] = tkey
             clone_dir = work_dir / "repo"
             _rmtree_force(clone_dir)
 
-            branch = args.ref or gh["branch"]
             cmd = ["clone", "--depth", str(max(1, args.depth)), "--single-branch"]
             if os.name == "nt":
                 cmd = ["-c", "core.longpaths=true", *cmd]
@@ -605,18 +635,26 @@ def main() -> int:
                 extract_dir.mkdir(parents=True, exist_ok=True)
 
                 lname = local_path.name.lower()
-                if lname.endswith((".zip", ".skill")):
-                    result["source_type"] = "archive_zip"
-                    result["warnings"].extend(_safe_extract_zip(local_path, extract_dir))
-                elif lname.endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")):
-                    result["source_type"] = "archive_tar"
-                    result["warnings"].extend(_safe_extract_tar(local_path, extract_dir))
-                else:
-                    raise ValueError(f"Unsupported file format: {local_path.name}. Supported: .zip, .skill, .tar.gz, .tgz, .tar")
+                try:
+                    if lname.endswith((".zip", ".skill")):
+                        result["source_type"] = "archive_zip"
+                        result["warnings"].extend(_safe_extract_zip(local_path, extract_dir))
+                    elif lname.endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")):
+                        result["source_type"] = "archive_tar"
+                        result["warnings"].extend(_safe_extract_tar(local_path, extract_dir))
+                    else:
+                        raise ValueError(
+                            f"Unsupported file format: {local_path.name}. "
+                            "Supported: .zip, .skill, .tar.gz, .tgz, .tar, .tar.bz2, .tar.xz"
+                        )
+                except Exception:
+                    _rmtree_force(extract_dir)
+                    raise
 
                 source_dir = _unwrap_single_root(extract_dir)
                 result["source_dir"] = str(source_dir)
                 result["target_key"] = f"archive:{sanitize_slug(local_path.stem).lower()}"
+                result["content_sha256"] = _file_sha256_short(local_path)
                 result["git_meta"] = collect_git_meta(source_dir)
 
             elif local_path.is_dir():
@@ -627,7 +665,8 @@ def main() -> int:
                     shutil.copytree(
                         local_path,
                         copy_dir,
-                        ignore=shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", "venv"),
+                        symlinks=True,
+                        ignore=lambda _d, names: [n for n in names if n in SKIP_DIRS],
                     )
                     source_dir = copy_dir
                 else:

@@ -86,8 +86,8 @@ HIGH_SAFETY_PATTERNS = [
     (
         "hardcoded_secret",
         re.compile(
-            r"\b(sk-(?:proj-|ant-[a-z0-9]+-)?[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}"
-            r"|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)"
+            r"(?:\b(?:sk-(?:proj-|ant-[a-z0-9]+-)?[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}"
+            r"|AKIA[0-9A-Z]{16})|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)"
         ),
     ),
 ]
@@ -109,7 +109,7 @@ HYPE_TERMS_RE = re.compile(
 LLM_IMPORT_RE = re.compile(
     r"(?:^\s*(?:from|import)\s+|require\(\s*['\"]|from\s+['\"])"
     r"(openai|anthropic|@anthropic-ai/sdk|@google/generative-ai|google\.generativeai|google\.genai|"
-    r"litellm|langchain|langgraph|crewai|autogen|dspy|llamaindex|ollama)\b",
+    r"google\s+import\s+genai|litellm|langchain(?:_[a-z0-9]+)?|langgraph|crewai|autogen|dspy|llama_?index|ollama)\b",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -146,8 +146,12 @@ def is_probably_binary(path: Path) -> bool:
         return True
 
 
-def read_text_safe(path: Path, max_bytes: int = MAX_TEXT_BYTES) -> str | None:
+def read_text_safe(path: Path, max_bytes: int = MAX_TEXT_BYTES, source_real: str | None = None) -> str | None:
     try:
+        if path.is_symlink():
+            return None
+        if source_real is not None and not _is_within(source_real, os.path.realpath(path)):
+            return None
         if path.stat().st_size > max_bytes or is_probably_binary(path):
             return None
         return path.read_text(encoding="utf-8", errors="replace")
@@ -158,12 +162,12 @@ def read_text_safe(path: Path, max_bytes: int = MAX_TEXT_BYTES) -> str | None:
 def parse_yaml_frontmatter(text: str) -> tuple[dict[str, str] | None, list[str]]:
     """
     Lightweight stdlib YAML frontmatter parser supporting UTF-8 BOM,
-    quoted scalars, and multiline folded/literal blocks (>, >-, |, |-).
+    quoted scalars, and multiline folded/literal blocks (>, >-, |, |-),
+    while rejecting broken YAML constructs (tabs, unclosed quotes, unquoted ': ', stray lines).
     """
     issues: list[str] = []
     if text.startswith("\ufeff"):
         text = text[1:]
-        issues.append("File starts with UTF-8 BOM (handled, consider saving as plain UTF-8)")
 
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -185,19 +189,36 @@ def parse_yaml_frontmatter(text: str) -> tuple[dict[str, str] | None, list[str]]
         if not raw.strip() or raw.lstrip().startswith("#"):
             i += 1
             continue
+        if raw.startswith("\t"):
+            issues.append(f"Line {i + 2}: Tab indentation is invalid in YAML frontmatter")
+            i += 1
+            continue
         # Only parse top-level keys (column 0)
         m = re.match(r"^([A-Za-z0-9_-]+):[ \t]*(.*)$", raw)
         if not m:
+            issues.append(f"Line {i + 2}: Invalid YAML frontmatter syntax: {raw.strip()[:60]}")
             i += 1
             continue
         key = m.group(1)
         val_part = m.group(2)
 
         # Strip trailing unquoted comment
-        if val_part and not val_part.startswith(('"', "'")):
+        is_quoted = False
+        if val_part.startswith(('"', "'")):
+            quote_char = val_part[0]
+            # Strip trailing comment after closing quote
+            val_stripped = re.sub(r"\s+#.*$", "", val_part).strip()
+            if len(val_stripped) < 2 or not val_stripped.endswith(quote_char):
+                issues.append(f"Line {i + 2}: Unclosed quoted scalar for key '{key}'")
+                parsed[key] = val_stripped.lstrip(quote_char)
+                i += 1
+                continue
+            val_part = val_stripped[1:-1]
+            is_quoted = True
+        elif val_part:
             val_part = re.sub(r"\s+#.*$", "", val_part).strip()
 
-        if val_part in (">", ">-", ">+", "|", "|-", "|+"):
+        if not is_quoted and val_part in (">", ">-", ">+", "|", "|-", "|+"):
             # Collect indented multiline scalar block
             block_lines: list[str] = []
             i += 1
@@ -206,7 +227,11 @@ def parse_yaml_frontmatter(text: str) -> tuple[dict[str, str] | None, list[str]]
                 if nxt.strip() == "":
                     block_lines.append("")
                     i += 1
-                elif nxt.startswith((" ", "\t")):
+                elif nxt.startswith("\t"):
+                    issues.append(f"Line {i + 2}: Tab indentation is invalid in YAML block for '{key}'")
+                    block_lines.append(nxt.strip())
+                    i += 1
+                elif nxt.startswith(" "):
                     block_lines.append(nxt.strip())
                     i += 1
                 else:
@@ -215,7 +240,7 @@ def parse_yaml_frontmatter(text: str) -> tuple[dict[str, str] | None, list[str]]
             parsed[key] = joiner.join(ln for ln in block_lines if ln).strip()
             continue
 
-        if val_part == "":
+        if not is_quoted and val_part == "":
             # Nested mapping/list or empty value: collect indented block as raw text if present
             nested: list[str] = []
             i += 1
@@ -223,7 +248,11 @@ def parse_yaml_frontmatter(text: str) -> tuple[dict[str, str] | None, list[str]]
                 nxt = fm_lines[i]
                 if nxt.strip() == "":
                     i += 1
-                elif nxt.startswith((" ", "\t")):
+                elif nxt.startswith("\t"):
+                    issues.append(f"Line {i + 2}: Tab indentation is invalid in YAML block for '{key}'")
+                    nested.append(nxt.strip())
+                    i += 1
+                elif nxt.startswith(" "):
                     nested.append(nxt.strip())
                     i += 1
                 else:
@@ -231,11 +260,9 @@ def parse_yaml_frontmatter(text: str) -> tuple[dict[str, str] | None, list[str]]
             parsed[key] = "\n".join(nested).strip()
             continue
 
-        # Single-line scalar
-        if (val_part.startswith('"') and val_part.endswith('"')) or (
-            val_part.startswith("'") and val_part.endswith("'")
-        ):
-            val_part = val_part[1:-1]
+        if not is_quoted and ": " in val_part:
+            issues.append(f"Line {i + 2}: Unquoted ': ' inside YAML scalar for key '{key}'")
+
         parsed[key] = val_part.strip()
         i += 1
 
@@ -262,12 +289,14 @@ def _walk_skill_files(skill_dir: Path, skill_path: Path) -> tuple[list[str], lis
 
 def inspect_skill_md(source_dir: Path, skill_path: Path) -> dict[str, Any]:
     rel = skill_path.relative_to(source_dir).as_posix()
-    text = read_text_safe(skill_path) or ""
-    lines = text.splitlines()
     source_real = os.path.realpath(source_dir)
+    text = read_text_safe(skill_path, source_real=source_real) or ""
+    lines = text.splitlines()
 
     fm_dict, fm_issues = parse_yaml_frontmatter(text)
     fm_warnings: list[str] = []
+    if text.startswith("\ufeff"):
+        fm_warnings.append("File starts with UTF-8 BOM (handled, consider saving as plain UTF-8)")
     fm_name = None
     fm_desc = None
     fm_valid = False
@@ -287,7 +316,7 @@ def inspect_skill_md(source_dir: Path, skill_path: Path) -> dict[str, Any]:
             fm_issues.append("Missing or empty 'name' in YAML frontmatter")
         if not fm_desc:
             fm_issues.append("Missing or empty 'description' in YAML frontmatter")
-        fm_valid = bool(fm_name and fm_desc and not unknown_strict)
+        fm_valid = bool(fm_name and fm_desc and not unknown_strict and not fm_issues)
 
     # Check relative links inside SKILL.md (strip fenced and inline code first)
     text_no_code = re.sub(r"```[\s\S]*?```", "", text)
@@ -434,6 +463,7 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
     skill_reports: list[dict[str, Any]] = []
     code_files_by_loc: list[dict[str, Any]] = []
 
+    source_real = os.path.realpath(source_dir)
     for dirpath, dirnames, filenames in os.walk(source_dir):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         rel_dir = Path(dirpath).relative_to(source_dir)
@@ -443,12 +473,16 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
             ext = fpath.suffix.lower()
             lower_name = fname.lower()
 
+            if fpath.is_symlink():
+                file_counts["skipped_symlink"] += 1
+                continue
+
             if lower_name == "skill.md":
                 skill_reports.append(inspect_skill_md(source_dir, fpath))
 
             is_minified_name = bool(MINIFIED_NAME_RE.search(fname))
             is_test = bool(TEST_PATH_RE.search(rel))
-            text = read_text_safe(fpath)
+            text = read_text_safe(fpath, source_real=source_real)
             if text is None:
                 file_counts["binary_or_large"] += 1
                 continue
@@ -457,12 +491,15 @@ def scan_source(source_dir: Path) -> dict[str, Any]:
             non_empty = sum(1 for ln in lines if ln.strip())
             is_minified_content = ext in CODE_EXTS and len(lines) > 0 and (len(text) / len(lines)) > 400
 
-            # Always run HIGH safety checks on code, configs, SKILL.md, Makefile/Dockerfile, and secret-sensitive files
+            # Always run HIGH safety checks on code, configs, SKILL.md, skill references/*.md,
+            # Makefile/Dockerfile*, .npmrc, and .env*/secret-sensitive files
             should_high_scan = (
                 ext in CODE_EXTS
                 or ext in {".json", ".yml", ".yaml", ".toml"}
                 or ext in SECRET_SENSITIVE_EXTS
-                or lower_name in {"makefile", "dockerfile", "skill.md", ".env"}
+                or lower_name in {"makefile", "skill.md", ".npmrc"}
+                or lower_name.startswith((".env", "dockerfile"))
+                or (ext == ".md" and "/references/" in f"/{rel.lower()}")
             )
             if should_high_scan:
                 for idx, line in enumerate(lines, start=1):

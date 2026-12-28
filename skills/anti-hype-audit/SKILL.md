@@ -92,6 +92,7 @@ After subagents report back, read [references/scoring-rubric.md](./references/sc
    ```bash
    python "<skill_dir>/scripts/audit_store.py" save-audit --json "<work_dir>/audit_result.json"
    ```
+   Required `audit_result.json` fields: `target_key`, `target_name`, `archetype`, `baseline_name`, `b_score`, `c_score`, `a_oob`, `runnability`, `run_status`, `grade`, `confidence`, `tldr` (optional: `repo_url`, `commit_sha`, `a_pot`, `scenarios`, `report_path`, `audited_at`). `delta_v`, `delta_h`, `fulfillment`, enum validity, and the `R < 5.0` grade cap are enforced deterministically.
    Use `audit_store.py list`, `history`, or `export --out audits.json` to inspect stored verdicts or feed downstream static dashboards.
 3. Clean up temporary scratch files if created inside the workspace.
 4. Present a concise summary in chat showing the B/C/A metrics, Runnability status, Combined Grade, key findings, and clickable link to the saved `.md` report.

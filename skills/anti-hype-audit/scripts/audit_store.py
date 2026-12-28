@@ -24,6 +24,11 @@ except ModuleNotFoundError:  # e.g., stripped embedded Python (LibreOffice bundl
 
 DEFAULT_DB_PATH = Path.home() / ".anti-hype-audit" / "audit.db"
 
+VALID_GRADES = {"S", "A", "B", "C", "D", "F"}
+VALID_RUN_STATUSES = {"VERIFIED_PASS", "PARTIAL_BUGS", "BLOCKED_ENV", "BROKEN_OOB"}
+VALID_ARCHETYPES = {"research_framework", "tool_or_app", "agent_skill", "wrapper_or_demo"}
+VALID_CONFIDENCES = {"High", "Medium", "Low"}
+
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS scans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,10 +98,21 @@ def connect_db(db_path: Path) -> Any:
             f"({sys.executable}). Please run audit_store.py with a standard CPython installation."
         )
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(SCHEMA_SQL)
     return conn
+
+
+def _normalize_utc_iso(raw: str | None) -> str:
+    if not raw:
+        return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    ts = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=dt.timezone.utc)
+    return ts.astimezone(dt.timezone.utc).isoformat(timespec="seconds")
 
 
 def compute_bca_metrics(b: float, c: float, a: float) -> tuple[float, float, str]:
@@ -151,13 +167,14 @@ def cmd_check(conn: sqlite3.Connection, target_key: str, commit_sha: str, max_ag
 
     scan_hit = bool(scan_row) and _is_fresh(scan_row["scanned_at"])
     audit_hit = bool(audit_row) and _is_fresh(audit_row["audited_at"])
+    same_commit = bool(scan_row and audit_row and scan_row["commit_sha"] == audit_row["commit_sha"])
 
     return {
         "target_key": target_key,
         "commit_sha": commit_sha,
         "scan_cached": scan_hit,
         "audit_cached": audit_hit,
-        "should_skip": scan_hit and audit_hit,
+        "should_skip": scan_hit and audit_hit and same_commit,
         "latest_scan": {
             "commit_sha": scan_row["commit_sha"],
             "archetype": scan_row["archetype"],
@@ -182,12 +199,14 @@ def cmd_check(conn: sqlite3.Connection, target_key: str, commit_sha: str, max_ag
 
 
 def cmd_save_scan(conn: sqlite3.Connection, inv_path: Path, scan_path: Path) -> dict[str, Any]:
-    inv = json.loads(inv_path.read_text(encoding="utf-8"))
-    scan = json.loads(scan_path.read_text(encoding="utf-8"))
+    inv = json.loads(inv_path.read_text(encoding="utf-8-sig"))
+    scan = json.loads(scan_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(inv, dict) or not isinstance(scan, dict):
+        raise ValueError("Both inventory JSON and static scan JSON must be JSON objects.")
 
     target_key = inv.get("target_key") or f"raw:{inv.get('target_raw', 'unknown')}"
     repo_url = (inv.get("github") or {}).get("web_url") or inv.get("target_raw")
-    commit_sha = (inv.get("git_meta") or {}).get("commit_sha") or ""
+    commit_sha = (inv.get("git_meta") or {}).get("commit_sha") or inv.get("content_sha256") or ""
     inv_block = inv.get("inventory") or {}
     archetype = inv_block.get("inferred_archetype") or inv_block.get("inferred_category") or "unknown"
     line_stats = scan.get("line_stats") or {}
@@ -236,7 +255,7 @@ def cmd_save_scan(conn: sqlite3.Connection, inv_path: Path, scan_path: Path) -> 
 
 
 def cmd_save_audit(conn: sqlite3.Connection, audit_path: Path) -> dict[str, Any]:
-    data = json.loads(audit_path.read_text(encoding="utf-8"))
+    data = json.loads(audit_path.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict):
         raise ValueError("Audit JSON must be an object.")
 
@@ -244,6 +263,19 @@ def cmd_save_audit(conn: sqlite3.Connection, audit_path: Path) -> dict[str, Any]
     missing = [k for k in required if k not in data]
     if missing:
         raise ValueError(f"Missing required audit fields: {', '.join(missing)}")
+
+    archetype = str(data["archetype"])
+    run_status = str(data["run_status"])
+    grade = str(data["grade"])
+    confidence = str(data["confidence"])
+    if archetype not in VALID_ARCHETYPES:
+        raise ValueError(f"Invalid archetype '{archetype}'. Must be one of: {sorted(VALID_ARCHETYPES)}")
+    if run_status not in VALID_RUN_STATUSES:
+        raise ValueError(f"Invalid run_status '{run_status}'. Must be one of: {sorted(VALID_RUN_STATUSES)}")
+    if grade not in VALID_GRADES:
+        raise ValueError(f"Invalid grade '{grade}'. Must be one of: {sorted(VALID_GRADES)}")
+    if confidence not in VALID_CONFIDENCES:
+        raise ValueError(f"Invalid confidence '{confidence}'. Must be one of: {sorted(VALID_CONFIDENCES)}")
 
     b = float(data["b_score"])
     c = float(data["c_score"])
@@ -255,11 +287,13 @@ def cmd_save_audit(conn: sqlite3.Connection, audit_path: Path) -> dict[str, Any]
             raise ValueError(f"{label} must be in [0, 10], got {val}")
     if a_pot is not None and not (0.0 <= a_pot <= 10.0):
         raise ValueError(f"a_pot must be in [0, 10], got {a_pot}")
+    if runnability < 5.0 and grade in {"S", "A"}:
+        raise ValueError("Combined grade cannot exceed 'B' when runnability R < 5.0 (per scoring rubric).")
 
     delta_v, delta_h, fulfillment = compute_bca_metrics(b, c, a_oob)
     commit_sha = str(data.get("commit_sha") or "")
     scenarios = data.get("scenarios") if isinstance(data.get("scenarios"), list) else []
-    audited_at = str(data.get("audited_at") or dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+    audited_at = _normalize_utc_iso(str(data["audited_at"]) if data.get("audited_at") else None)
 
     conn.execute(
         """
@@ -356,18 +390,22 @@ def _row_to_audit(row: sqlite3.Row) -> dict[str, Any]:
 def cmd_list(conn: sqlite3.Connection, latest_only: bool, grade: str | None, limit: int) -> dict[str, Any]:
     if latest_only:
         sql = """
-            SELECT a.* FROM audits a
-            INNER JOIN (
-                SELECT target_key, MAX(id) AS max_id FROM audits GROUP BY target_key
-            ) latest ON a.target_key = latest.target_key AND a.id = latest.max_id
+            SELECT * FROM (
+                SELECT a.*,
+                       ROW_NUMBER() OVER (PARTITION BY a.target_key ORDER BY a.audited_at DESC, a.id DESC) AS rn
+                FROM audits a
+            ) ranked
+            WHERE ranked.rn = 1
         """
+        alias = "ranked"
     else:
         sql = "SELECT * FROM audits a"
+        alias = "a"
     params: list[Any] = []
     if grade:
-        sql += " WHERE a.grade = ?"
+        sql += f" {'AND' if latest_only else 'WHERE'} {alias}.grade = ?"
         params.append(grade)
-    sql += " ORDER BY a.audited_at DESC LIMIT ?"
+    sql += f" ORDER BY {alias}.audited_at DESC, {alias}.id DESC LIMIT ?"
     params.append(limit)
     rows = conn.execute(sql, params).fetchall()
     return {"count": len(rows), "audits": [_row_to_audit(r) for r in rows]}
@@ -421,8 +459,9 @@ def main() -> int:
     p_hist.add_argument("--target-key", required=True, help="Canonical target_key")
 
     args = parser.parse_args()
-    conn = connect_db(Path(args.db).expanduser().resolve())
+    conn = None
     try:
+        conn = connect_db(Path(args.db).expanduser().resolve())
         if args.command == "check":
             out = cmd_check(conn, args.target_key, args.commit, args.max_age_days)
         elif args.command == "save-scan":
@@ -441,8 +480,12 @@ def main() -> int:
             out = cmd_history(conn, args.target_key)
         else:
             raise ValueError(f"Unknown command: {args.command}")
+    except Exception as exc:
+        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 1
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0

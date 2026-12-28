@@ -7,12 +7,10 @@ and SQLite incremental persistence contract.
 
 from __future__ import annotations
 
-import bz2
 import io
 import json
 import os
 import stat
-import struct
 import subprocess
 import sys
 import tarfile
@@ -75,7 +73,7 @@ class TestIngestTarget(unittest.TestCase):
         self.assertFalse(ingest_target._is_within(os.path.realpath(base), target_real, allow_equal=True))
 
     def test_zip_slip_posix_windows_and_absolute_blocked(self) -> None:
-        for evil_name in ("../evil.txt", "..\\evil.txt", "/etc/passwd", "a/../../evil.txt"):
+        for evil_name in ("../evil.txt", "..\\evil.txt", "/etc/passwd", "a/../../evil.txt", "C:evil.txt", "D:\\evil.txt"):
             zpath = self.tmp / "evil.zip"
             with zipfile.ZipFile(zpath, "w") as zf:
                 zf.writestr(evil_name, "pwned")
@@ -99,15 +97,29 @@ class TestIngestTarget(unittest.TestCase):
         self.assertFalse((dest / "link.txt").exists())
         self.assertTrue((dest / "safe.txt").exists())
 
-    def test_spoofed_bzip2_zip_bomb_blocked(self) -> None:
-        # Construct a zip with BZIP2 compression and spoofed tiny file_size header
-        zpath = self.tmp / "bomb.zip"
+    def test_bzip2_and_deflate_zip_bombs_blocked_and_cleaned(self) -> None:
+        # 1. BZIP2 high-amplification compression blocked outright
+        zpath = self.tmp / "bomb_bz2.zip"
         with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_BZIP2) as zf:
             zf.writestr("bomb.txt", b"A" * (512 * 1024))
-        dest = self.tmp / "dest_bomb"
+        dest = self.tmp / "dest_bomb_bz2"
         dest.mkdir()
         with self.assertRaises(ValueError):
             ingest_target._safe_extract_zip(zpath, dest)
+
+        # 2. High-ratio DEFLATE zip bomb (>100x, >10MB) blocked mid-stream and cleaned on CLI error
+        zpath2 = self.tmp / "bomb_deflate.zip"
+        with zipfile.ZipFile(zpath2, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("zeros.bin", b"\x00" * (12 * 1024 * 1024))
+        out_bomb = self.tmp / "out_bomb"
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "ingest_target.py"), "--target", str(zpath2), "--out", str(out_bomb)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("bomb", proc.stdout + proc.stderr)
+        self.assertFalse((out_bomb / "extracted").exists(), "Partial bomb extraction must be cleaned up on failure")
 
     def test_tar_slip_and_symlink_handling(self) -> None:
         tpath = self.tmp / "evil.tar.gz"
@@ -120,6 +132,24 @@ class TestIngestTarget(unittest.TestCase):
         dest.mkdir()
         with self.assertRaises(ValueError):
             ingest_target._safe_extract_tar(tpath, dest)
+
+        # Symlink inside tar must be skipped safely while normal file extracts
+        tpath2 = self.tmp / "sym.tar.gz"
+        with tarfile.open(tpath2, "w:gz") as tf:
+            sym = tarfile.TarInfo(name="evil_link")
+            sym.type = tarfile.SYMTYPE
+            sym.linkname = "/etc/passwd"
+            tf.addfile(sym)
+            ok = tarfile.TarInfo(name="safe.txt")
+            data = b"ok"
+            ok.size = len(data)
+            tf.addfile(ok, io.BytesIO(data))
+        dest2 = self.tmp / "dest_tar_sym"
+        dest2.mkdir()
+        warnings = ingest_target._safe_extract_tar(tpath2, dest2)
+        self.assertTrue(any("Skipped link entry" in w for w in warnings))
+        self.assertFalse((dest2 / "evil_link").exists())
+        self.assertTrue((dest2 / "safe.txt").exists())
 
     def test_unicode_files_and_readonly_reextract_and_cp1252_stdout(self) -> None:
         src = self.tmp / "sample_src"
@@ -187,6 +217,32 @@ class TestStaticScan(unittest.TestCase):
         self.assertIsNotNone(fm2)
         self.assertEqual(fm2["description"], "")
         self.assertEqual(fm2["license"], "MIT")
+
+        # Malformed YAML constructs MUST produce issues and fail frontmatter_valid
+        bad_cases = [
+            "---\nname: bad\ndescription: Use this tool: fast and easy\n---\n",
+            "---\nname: bad\ndescription: |\n\tTab indented\n---\n",
+            "---\nname: bad\ndescription: \"unclosed quote\nrandom garbage line\n---\n",
+        ]
+        for idx, bad_text in enumerate(bad_cases):
+            p = self.tmp / f"bad_{idx}" / "SKILL.md"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(bad_text, encoding="utf-8")
+            insp = static_scan.inspect_skill_md(p.parent, p)
+            self.assertFalse(insp["frontmatter_valid"], msg=f"Bad YAML case {idx} should fail validation")
+            self.assertTrue(insp["frontmatter_issues"])
+
+    def test_pem_private_key_and_env_local_detected(self) -> None:
+        proj = self.tmp / "secret_proj"
+        proj.mkdir()
+        pem_hdr = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEowIBAAKCAQEAnotreal\n"
+        (proj / "server.pem").write_text(pem_hdr, encoding="utf-8")
+        (proj / ".env.local").write_text("ANTHROPIC_KEY=" + "sk-ant-api03-" + "z" * 32 + "\n", encoding="utf-8")
+        report = static_scan.scan_source(proj)
+        self.assertEqual(report["safety_gate"], "BLOCK_AUTO_RUN")
+        files = {f["file"] for f in report["safety_findings"] if f["rule"] == "hardcoded_secret"}
+        self.assertIn("server.pem", files)
+        self.assertIn(".env.local", files)
 
     def test_skill_md_pipe_to_shell_and_no_truncation_bypass(self) -> None:
         proj = self.tmp / "hostile_skill"
@@ -365,6 +421,69 @@ class TestAuditStore(unittest.TestCase):
         exported = json.loads(export_out.read_text(encoding="utf-8"))
         self.assertEqual(exported["count"], 1)
         self.assertEqual(exported["audits"][0]["grade"], "S")
+
+    @unittest.skipIf(audit_store.sqlite3 is None, "sqlite3 unavailable in this embedded Python interpreter")
+    def test_audit_store_bom_upsert_ordering_validation_and_cross_commit_check(self) -> None:
+        conn = audit_store.connect_db(self.db_path)
+        try:
+            def _write_audit(fname: str, payload: dict, *, bom: bool = False) -> Path:
+                p = self.tmp / fname
+                text = json.dumps(payload)
+                p.write_text(text, encoding="utf-8-sig" if bom else "utf-8")
+                return p
+
+            base = {
+                "target_key": "github:owner/repo",
+                "target_name": "repo",
+                "archetype": "tool_or_app",
+                "baseline_name": "Manual CLI",
+                "b_score": 5.0,
+                "c_score": 8.0,
+                "a_oob": 7.5,
+                "runnability": 8.0,
+                "run_status": "VERIFIED_PASS",
+                "grade": "S",
+                "confidence": "High",
+                "tldr": "Solid tool.",
+            }
+            # 1. Windows PowerShell UTF-8 BOM JSON works cleanly
+            audit_store.cmd_save_audit(conn, _write_audit("a1.json", {**base, "commit_sha": "c1", "audited_at": "2026-01-01T00:00:00Z", "grade": "B"}, bom=True))
+            audit_store.cmd_save_audit(conn, _write_audit("a2.json", {**base, "commit_sha": "c2", "audited_at": "2026-06-01T00:00:00Z", "grade": "A"}))
+            # Re-audit c1 with newer timestamp -> list(latest_only=True) MUST return c1 (grade S), not c2
+            audit_store.cmd_save_audit(conn, _write_audit("a1_new.json", {**base, "commit_sha": "c1", "audited_at": "2026-12-28T12:00:00+00:00", "grade": "S"}))
+            latest = audit_store.cmd_list(conn, latest_only=True, grade=None, limit=10)
+            self.assertEqual(latest["count"], 1)
+            self.assertEqual(latest["audits"][0]["commit_sha"], "c1")
+            self.assertEqual(latest["audits"][0]["grade"], "S")
+
+            # 2. Invalid enum and R < 5.0 Grade S cap are rejected
+            with self.assertRaises(ValueError):
+                audit_store.cmd_save_audit(conn, _write_audit("bad_grade.json", {**base, "grade": "Z++"}))
+            with self.assertRaises(ValueError):
+                audit_store.cmd_save_audit(conn, _write_audit("bad_cap.json", {**base, "runnability": 4.0, "grade": "S"}))
+
+            # 3. Cross-commit scan (c3) vs older audit (c1) MUST NOT return should_skip=True when commit is omitted
+            inv_p = self.tmp / "inv3.json"
+            scan_p = self.tmp / "scan3.json"
+            inv_p.write_text(json.dumps({"target_key": "github:owner/repo", "target_raw": "https://github.com/owner/repo", "source_type": "github", "git_meta": {"commit_sha": "c3"}, "inventory": {"inferred_archetype": "tool_or_app", "total_files": 5}}), encoding="utf-8")
+            scan_p.write_text(json.dumps({"safety_gate": "PASS", "line_stats": {}}), encoding="utf-8")
+            audit_store.cmd_save_scan(conn, inv_p, scan_p)
+            chk = audit_store.cmd_check(conn, "github:owner/repo", "", max_age_days=7)
+            self.assertFalse(chk["should_skip"])
+        finally:
+            conn.close()
+
+        # 4. CLI error emits clean JSON to stderr, not raw Python traceback
+        bad_path = self.tmp / "bad_cli.json"
+        bad_path.write_text('{"target_key":"x"}', encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "audit_store.py"), "--db", str(self.db_path), "save-audit", "--json", str(bad_path)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        err_obj = json.loads(proc.stderr)
+        self.assertEqual(err_obj["status"], "error")
 
 
 if __name__ == "__main__":
