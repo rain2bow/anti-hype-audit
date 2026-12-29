@@ -1,16 +1,16 @@
 ---
 name: anti-hype-audit
-description: Evidence-first anti-hype auditing for GitHub repositories, ZIP/.skill archives, agent skills, and developer tools. Runs deterministic ingestion, static scanning, and optional SQLite incremental caching/persistence, classifies the target archetype, dispatches parallel multi-dimensional subagents (with sequential fallback), and evaluates three separated axes — real value lift over a named baseline (B to A), empirical runnability/operability (R), and hype/claim gap (C minus A and promise fulfillment) — plus a combined S-F decision grade in a structured Markdown audit report. Use when the user asks to evaluate whether a repo, skill, zip package, or tool is hype/vaporware/wrapper, audit its implementation depth and completeness, test whether it actually works, or judge its real value vs marketing claims.
+description: Evidence-first anti-hype auditing for GitHub repositories, ZIP/.skill archives, agent skills, and developer tools. Runs deterministic ingestion, static scanning, and optional SQLite incremental caching/persistence, classifies the target type, dispatches parallel multi-dimensional subagents (with sequential fallback), and delivers a plain-language Markdown audit report with visual Mermaid data charts upfront separating real value over named alternatives, practical runnability, and marketing honesty. Use when the user asks to evaluate whether a repo, skill, zip package, or tool is hype/vaporware/wrapper, audit its implementation depth and completeness, test whether it actually works, or judge its real value vs marketing claims.
 ---
 
 # Anti-Hype Audit
 
-Audit a GitHub repository, archive (`.zip`, `.skill`, `.tar.gz`), agent skill, or local project directory by separating and judging three independent axes:
-1. **Real Value over a Named Baseline (`B → A`, Lift `ΔV = A - B`)** — Does it actually beat not using it or using a concrete alternative?
-2. **Runnability & Operability (`R`, `0–10` + Status)** — Can a user actually run, load, or deploy it safely today, distinct from whether the idea is valuable?
-3. **Hype & Claim Credibility (`ΔH = max(0, C - A)` & Fulfillment `F = (A - B)/(C - B)`)** — How far ahead of reality is the author's marketing?
+Audit a GitHub repository, archive (`.zip`, `.skill`, `.tar.gz`), agent skill, or local project directory by answering three distinct questions with hard source and runtime evidence:
+1. **Is it worth using?** — How much better is it than a specifically named alternative you would otherwise use?
+2. **Does it actually run safely today?** — Setup friction, platform bugs, and safety posture, kept separate from whether the idea is valuable.
+3. **Is the marketing honest?** — How far ahead of reality are the README claims, and what share of promised gains were actually delivered?
 
-Core principle: **Evidence over adjectives, code over claims, empirical runs over speculation, named baselines over abstract scores, and first-principles checks over project-specific checklists.**
+Core principle: **Evidence over adjectives, code over claims, empirical runs over speculation, named alternatives over abstract scores, and plain language + visual data charts over jargon.**
 
 ## Workflow
 
@@ -32,7 +32,7 @@ Run the bundled zero-dependency Python scripts first to avoid wasting context wi
    ```bash
    python "<skill_dir>/scripts/audit_store.py" check --target-key "<target_key>" --commit "<commit_sha>"
    ```
-   - If `should_skip == true` (both `scan_cached` and `audit_cached` are true, and the user did not request a forced re-audit), surface the cached scan/audit summary instead of repeating identical work.
+   - If `should_skip == true` (both `scan_cached` and `audit_cached` are true, and the user did not request a forced re-audit), surface the cached summary instead of repeating identical work.
 
 3. **Run static pre-scan** using [scripts/static_scan.py](./scripts/static_scan.py):
    ```bash
@@ -44,50 +44,50 @@ Run the bundled zero-dependency Python scripts first to avoid wasting context wi
      python "<skill_dir>/scripts/audit_store.py" save-scan --inventory "<work_dir>/inventory.json" --static "<work_dir>/static_scan.json"
      ```
 
-### Phase 1: Archetype Classification, Claim Ledger & Dispatch Plan
+### Phase 1: Target Classification, Claim Ledger & Dispatch Plan
 
 1. Read `inventory.json`, `static_scan.json`, and top-level `README.md` / `SKILL.md` (if present).
-2. **Classify the target archetype** using [references/hype-patterns.md](./references/hype-patterns.md) into one primary archetype (plus optional secondary) so subagents apply the right baseline and lens:
+2. **Classify the target type** using [references/hype-patterns.md](./references/hype-patterns.md) into one primary category so subagents apply the right baseline and lens:
    - `research_framework` (paper repos, optimizers, training/eval frameworks)
    - `tool_or_app` (CLIs, SDKs, harnesses, web/desktop apps, libraries, monorepos)
    - `agent_skill` (`SKILL.md` packages, domain methodology specs, hybrid skill+scripts)
    - `wrapper_or_demo` (API wrappers, showcases, starter templates, prototypes)
-3. Extract a numbered **Claim Ledger (`C1..Cn`, typically 5–10 items)** of concrete author promises, each tagged with `file:line`.
+3. Extract a numbered **Claim Ledger (`1..N`, typically 5–10 items)** of concrete author promises, each tagged with `file:line`.
 4. Choose adaptive execution mode:
    - **Full 5-Agent Mode** (standard repos/tools/frameworks): dispatch Subagents A, B, C, D, E in parallel.
    - **Compact 3-Agent Mode** (pure-Markdown skills or compact utilities with `<= 10` prod code files and `<= 1,500` non-empty code lines): merge into 3 parallel subagents (`A+B`, `C+E`, `D`).
-   - **Single-Agent Sequential Fallback** (runtimes without subagent support or under quota pressure): run the same 5 dimensions sequentially (`A → B → C → D → E`) in the main thread while keeping the exact evidence contracts.
+   - **Single-Agent Sequential Fallback** (runtimes without subagent support or under quota pressure): run the same 5 angles sequentially in the main thread while keeping the exact evidence contracts.
 
 ### Phase 2: Multi-Dimensional Exploration
 
 Read [references/subagent-prompts.md](./references/subagent-prompts.md) before launching subagents. Launch all selected subagents in **parallel** in one turn (or run sequentially in single-agent runtimes), grounded in the **5 Universal Checks** (Prerequisite Cost, Default-Path Fidelity, Output Substance, Mechanism Integrity, Named-Baseline Delta) plus the chosen **Archetype Lens**:
 
 - **Subagent A (read-only) — Tech & Architecture Auditor**: Audits core mechanism integrity, real engineering/knowledge depth, default-path wiring, and shipped outputs/artifacts.
-- **Subagent B (read-only) — Completeness & Quality Auditor**: Audits stubs/TODOs, test & CI authenticity, error handling, doc/link/license consistency, and security/default-config hygiene.
-- **Subagent C (read-only) — Hype & Claims-vs-Reality Auditor**: Audits `C1..Cn` against code, estimating per-capability `C` and `A`, identifying universal check failures and honesty positives.
-- **Subagent D (sandboxed execution) — Empirical Verification & Runnability Runner**: Filters `safety_gate` false positives and executes the 4-level ladder (`L0` static/schema/links → `L1` smoke/import/loadability → `L2` zero-install tests or minimal real run → `L3` boundary probe) without mutating global environments. Distinguishes `VERIFIED_PASS`, `PARTIAL_BUGS`, `BLOCKED_ENV`, and `BROKEN_OOB`.
-- **Subagent E (read-only) — Baseline Value & Operability Auditor**: Strictly separates (1) named concrete baselines (`B`) and net value lift (`ΔV = A - B`) + target audience from (2) total prerequisite cost, operability (`R2`), and `A_oob` vs `A_pot` preconditions.
+- **Subagent B (read-only) — Engineering Completeness & Hygiene Auditor**: Audits stubs/TODOs, test & CI authenticity, error handling, doc/link/license consistency, and security/default-config hygiene.
+- **Subagent C (read-only) — Claims-vs-Reality & Honesty Auditor**: Audits every numbered claim against code, estimating claimed vs actual effectiveness, overclaim signals, and honesty positives.
+- **Subagent D (sandboxed execution) — Empirical Verification & Runnability Runner**: Filters `safety_gate` false positives and executes safe static, smoke, core/test, and boundary checks without mutating global environments. Never penalizes environment-blocked checks (missing API key/GPU/dataset) as broken code.
+- **Subagent E (read-only) — Baseline Value & Setup Operability Auditor**: Strictly separates (1) named concrete alternatives and real net gain + target audience from (2) total prerequisite cost, platform/safety friction, and setup preconditions.
 
 **Hard evidence rule**: Reject any subagent conclusion lacking `file:line` citations or exact command + output evidence.
 
-### Phase 3: Cross-Examination & B/C/A Synthesis
+### Phase 3: Cross-Examination & Plain-Language Synthesis
 
 After subagents report back, read [references/scoring-rubric.md](./references/scoring-rubric.md) and synthesize:
 
-1. **Resolve conflicts** in strict precedence order: `Observed Empirical Output > Primary Source Code > Tests/Manifests > README/Claims`.
-2. **Compute B/C/A + Runnability (`0–10`, `[low–high]` intervals, Confidence)**:
-   - Compute per-capability/per-scenario rows whenever value varies sharply across scenarios or modules.
-   - Derive **Net Lift (`ΔV = A - B`)**, **Hype Gap (`ΔH = max(0, C - A)`)**, **Fulfillment (`F = (A - B)/(C - B)` with `0% (负提升)` / `N/A` and small-denominator guards)**, and **Runnability (`R = round((R1 + R2) / 2, 1)` + Status)**.
-   - Apply the **Runnability Cap**: `R < 5.0` caps the out-of-the-box Combined Grade at `B` (disclosing `A_pot` and its precondition separately).
-   - Never score `BLOCKED_ENV` as broken — lower Confidence instead.
+1. **Resolve conflicts** in strict precedence order: `Observed Command Output > Primary Source Code > Tests/Manifests > README Claims`.
+2. **Compute the 5 non-overlapping 0–10 scores** (with `[low–high]` intervals and Confidence):
+   - **相对现有方案价值 / Value over Alternative**, **上手与运行 / Runnability**, **宣传可信度 / Claim Honesty**, **技术实现深度 / Tech Depth**, and **工程完成度 / Engineering Completeness**.
+   - Also compute the three comparison bars (**现有方案 / Baseline**, **实测表现 / Actual**, **作者宣传 / Claimed**), net lift, hype gap, and promise fulfillment rate.
+   - Apply the **Runnability Cap**: when Runnability `< 5.0`, out-of-the-box final grade is capped at `B` (disclosing working-env potential in plain words).
+   - Never score environment-blocked checks as broken — lower Confidence instead.
    - Apply **Anti-Cynicism Calibration** from [references/hype-patterns.md](./references/hype-patterns.md).
-3. **Emit BOTH Separated AND Combined Verdicts**:
-   - Three separated verdicts: Value (`B → A`, `ΔV`), Runnability (`R` + Status + preconditions), Credibility (`C vs A`, `ΔH`, `F%`).
-   - Combined Decision Grade (`S / A / B / C / D / F`).
 
-### Phase 4: Markdown Report Delivery & Optional SQLite Persistence
+### Phase 4: Visual Plain-Language Report Delivery & Optional SQLite Persistence
 
-1. Read [references/report-template.md](./references/report-template.md) and write the complete audit report to a Markdown file in the user's workspace (`anti-hype-report-<slug>.md`, or user-specified path).
+1. Read [references/report-template.md](./references/report-template.md) and write the complete audit report to a Markdown file in the user's workspace (`anti-hype-report-<slug>.md`, or user-specified path):
+   - **Start with the plain-language verdict** (no single-letter abbreviations like `B/C/A/ΔV/ΔH/F/R/L0–L3` or raw English status codes in prose).
+   - **Include both Mermaid `xychart-beta` charts** (5-dimension capability chart + Existing vs Actual vs Claimed comparison chart) plus the compact progress-bar summary table.
+   - Keep sections concise and evidence-cited (`file:line` and verbatim command output).
 2. **Persist structured audit results** into the local SQLite database (optional for one-off audits, recommended for daily/batch tracking or exporting to a dashboard/Bench site):
    ```bash
    python "<skill_dir>/scripts/audit_store.py" save-audit --json "<work_dir>/audit_result.json"
@@ -95,7 +95,7 @@ After subagents report back, read [references/scoring-rubric.md](./references/sc
    Required `audit_result.json` fields: `target_key`, `target_name`, `archetype`, `baseline_name`, `b_score`, `c_score`, `a_oob`, `runnability`, `run_status`, `grade`, `confidence`, `tldr` (optional: `repo_url`, `commit_sha`, `a_pot`, `scenarios`, `report_path`, `audited_at`). `delta_v`, `delta_h`, `fulfillment`, enum validity, and the `R < 5.0` grade cap are enforced deterministically.
    Use `audit_store.py list`, `history`, or `export --out audits.json` to inspect stored verdicts or feed downstream static dashboards.
 3. Clean up temporary scratch files if created inside the workspace.
-4. Present a concise summary in chat showing the B/C/A metrics, Runnability status, Combined Grade, key findings, and clickable link to the saved `.md` report.
+4. Present a concise plain-language summary in chat showing the final verdict, key numbers, top findings, and clickable link to the saved `.md` report.
 
 ## Batch & Daily Incremental Auditing
 

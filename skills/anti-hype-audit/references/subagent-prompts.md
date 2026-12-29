@@ -1,20 +1,20 @@
-# Multi-Dimensional Subagent Prompts & Evidence Contracts (v2)
+# Multi-Dimensional Subagent Prompts & Evidence Contracts
 
 Use these templates when dispatching audit subagents in Phase 2.
-Every subagent **must** ground every claim in concrete evidence: `relative/path:line_range` or exact command + verbatim output. Unsupported adjectives are forbidden.
+Every subagent **must** ground every claim in concrete evidence: `relative/path:line_range` or exact command + verbatim output. Unsupported adjectives and opaque single-letter jargon are forbidden.
 
 ## Dispatch Strategy (Adaptive & Portable)
 
 - **Full 5-Agent Mode** (standard repos, tools, research frameworks, multi-module projects): Launch Subagents A, B, C, D, E in parallel.
 - **Compact 3-Agent Mode** (pure-Markdown skills or compact utilities with `<= 10` prod code files and `<= 1,500` non-empty code lines):
-  - Agent 1 = Tech + Completeness (A + B)
-  - Agent 2 = Hype (`C vs A`) + Baseline Value & Operability (`B → A`, `R2`) (C + E)
-  - Agent 3 = Empirical Verification & Runnability `R1` (D)
-- **Single-Agent Sequential Fallback** (when the host runtime does not support subagents, or when subagent quotas are exhausted): Execute the same 5 dimensions sequentially (`A → B → C → D → E`) in the main conversation, preserving the exact evidence contract (`file:line` and verbatim command output) for each section.
+  - Agent 1 = Tech + Engineering Completeness (A + B)
+  - Agent 2 = Claim Honesty + Baseline Value & Setup Operability (C + E)
+  - Agent 3 = Empirical Verification & Runnability (D)
+- **Single-Agent Sequential Fallback** (when the host runtime does not support subagents, or when subagent quotas are exhausted): Execute the same 5 angles sequentially in the main conversation, preserving the exact evidence contract (`file:line` and verbatim command output).
 
 Runtime capability mapping:
 - Subagents A, B, C, E: **read-only exploration subagent** (file reading & search; no workspace writes required).
-- Subagent D (Empirical Verification): **sandboxed command-execution subagent** (runs L0–L3 checks strictly under the Safety Pre-Gate).
+- Subagent D (Empirical Verification): **sandboxed command-execution subagent** (runs checks strictly under the Safety Pre-Gate).
 
 ---
 
@@ -26,16 +26,16 @@ Target Source Dir: <absolute path to source_dir>
 Target Archetype: <research_framework | tool_or_app | agent_skill | wrapper_or_demo>
 Static Scan Summary: <key metrics from static_scan.json>
 Claim Ledger:
-- C1: <claim text> (source: <file:line>)
-- C2: ...
+- 1: <claim text> (source: <file:line>)
+- 2: ...
 
 Hard Rules:
 1. Read actual source files — never trust README/SKILL.md assertions at face value.
 2. Every finding MUST cite `path/to/file:line` (or exact command + output for Subagent D).
-3. If something cannot be verified (missing API key, dataset, or dep), state `BLOCKED_ENV (reason)` or `UNREPRODUCED` — never fabricate results or score blocked checks as broken.
-4. Keep THREE axes strictly separate: Value over a named baseline (B → A), Runnability/operability (R), and Hype/claim gap (C - A).
+3. If something cannot be verified (missing API key, dataset, or dep), state clearly that it was skipped due to local environment constraints — never fabricate results or score skipped checks as broken.
+4. Keep THREE questions strictly separate: (1) Value over a named alternative, (2) Runnability & setup friction, (3) Marketing honesty vs actual code.
 5. Apply the 5 Universal Checks and the lens for `<Target Archetype>` in `references/hype-patterns.md`.
-6. Use 0–10 scales (0.5 granularity) with uncertainty intervals [low–high] and Confidence (High|Medium|Low).
+6. Use plain, self-explanatory names (Baseline Score / Claimed Score / Actual Score / Net Lift / Hype Gap / Runnability) — never emit unexplained single-letter abbreviations in prose. Use 0–10 scales (0.5 step) with [low–high] intervals and Confidence (High|Medium|Low).
 ```
 
 ---
@@ -48,14 +48,14 @@ Prompt focus:
 - **Default-Path Fidelity**: Verify whether headline architectural mechanisms are actually active and connected on the default path.
 
 Required Output Sections:
-1. `Architecture & Mechanism Reality` (3–5 evidence-cited bullets)
-2. `Substance & Artifact Quality Assessment` (engineering/knowledge depth + quality of shipped outputs/examples)
+1. `Architecture & Mechanism Reality` (3–5 plain-language, evidence-cited bullets)
+2. `Substance & Artifact Quality Assessment`
 3. `Key Technical Strengths` & `Technical Limitations` (evidence-cited)
-4. `Dimension Score`: Implementation/Craft Depth `0–10`, Confidence `High|Medium|Low`, 2-line rationale.
+4. `Dimension Score`: 技术实现深度 / Tech Depth (`0–10`, Confidence `High|Medium|Low`, 2-line rationale).
 
 ---
 
-## Subagent B: Completeness & Engineering Quality Auditor
+## Subagent B: Engineering Completeness & Hygiene Auditor
 
 Prompt focus:
 - Audit stubs/TODOs/mocks in critical paths, test authenticity, CI health, error handling, cross-platform hygiene, broken links, license consistency across root and subpackages, and security posture (default permissions, secrets, external calls).
@@ -65,23 +65,23 @@ Required Output Sections:
 2. `Critical Gaps, Bugs & Hygiene Issues` (`file:line`)
 3. `Test, CI & Documentation Integrity`
 4. `Security, License & Default-Config Hygiene`
-5. `Dimension Score`: Completeness & Hygiene `0–10`, Confidence `High|Medium|Low`, 2-line rationale.
+5. `Dimension Score`: 工程完成度 / Engineering Completeness (`0–10`, Confidence `High|Medium|Low`, 2-line rationale).
 
 ---
 
-## Subagent C: Hype & Claims-vs-Reality Auditor
+## Subagent C: Claims-vs-Reality & Honesty Auditor
 
 Prompt focus:
 - Read `references/hype-patterns.md` and `references/scoring-rubric.md` and apply the lens for `<Target Archetype>`.
-- Audit **every** item in the Claim Ledger (`C1..Cn`) against code and assign:
-  - Verdict: `Verified` / `Partial` / `Exaggerated` / `Vaporware` / `Unreproduced`
-  - Per-capability **`C` (Claimed, 0–10)** and **`A` (Actual, 0–10, with `[low–high]`)**.
-- Identify any failures across the 5 Universal Checks AND list explicit Honesty / Anti-Cynicism positives.
+- Audit **every** item in the Claim Ledger against source code and assign:
+  - Verdict: `已做到 (Verified)` / `部分做到 (Partial)` / `夸大 (Exaggerated)` / `未实现 (Vaporware)` / `缺环境未复现 (Unreproduced)`
+  - Estimated **作者宣传分 (Claimed, 0–10)** and **实测表现分 (Actual, 0–10, with `[low–high]`)**.
+- List both hype/overclaim signals AND explicit Honesty / Anti-Cynicism positives.
 
 Required Output Sections:
-1. `Claims-vs-Reality Table` (`ID | Claim | Verdict | C (0-10) | A (0-10) | Code Evidence | Gap Analysis`)
-2. `Universal Check Findings & Hype Signals` & `Honesty / Anti-Cynicism Positives`
-3. `Dimension Score`: Hype Gap `ΔH` (`0–10`, lower = more honest), Claim Honesty `10 - ΔH`, Confidence `High|Medium|Low`.
+1. `Claims-vs-Reality Table` (`# | Author Claim | Verdict | Claimed (0-10) | Actual (0-10) | Code Evidence | Plain Gap Explanation`)
+2. `Overclaim Signals` & `Honesty Positives`
+3. `Dimension Score`: 宣传水分 (Hype Gap, `0–10`, lower = more honest) and 宣传可信度 (`10 - Hype Gap`), Confidence `High|Medium|Low`.
 
 ---
 
@@ -89,33 +89,33 @@ Required Output Sections:
 
 Prompt focus:
 - Review `safety_gate` findings first to separate true risks from test-fixture false positives; never run unsafe remote pipe scripts or mutate global environments.
-- Execute the **4-Level Verification Ladder** as far as safely possible:
-  - **L0**: Syntax compile, manifest/JSON/YAML validation, strict `SKILL.md` schema & link check, binary/payload inspection.
-  - **L1**: Smoke/help/import/loadability check.
-  - **L2**: Zero-install test suite or minimal realistic core input execution.
-  - **L3**: Boundary/adversarial probe (empty/malformed/negative/platform-path edge cases).
-- Classify runnability cleanly as `VERIFIED_PASS`, `PARTIAL_BUGS`, `BLOCKED_ENV (reason)`, or `BROKEN_OOB (confirmed bug)`.
+- Execute the **4-stage practical verification** as far as safely possible:
+  1. **Static & Schema Check**: Syntax compile, manifest/JSON/YAML validation, strict `SKILL.md` schema & link check.
+  2. **Smoke & Loadability Check**: `--help`, import, or skill loadability check.
+  3. **Core Execution / Unit Tests**: Zero-install test suite or minimal realistic core input run.
+  4. **Edge & Boundary Probe**: Empty, malformed, negative, or cross-platform path edge cases.
+- Classify status cleanly as `实测通过 (VERIFIED_PASS)`, `部分可用 (PARTIAL_BUGS)`, `受限于本机环境未全跑 (BLOCKED_ENV: reason)`, or `开箱报错 (BROKEN_OOB: confirmed bug)`.
 
 Required Output Sections:
-1. `Safety Gate Decision` & `Runnability Status`
-2. `Verification Ladder Results` (`Level | Command | Outcome | Key Output`)
+1. `Safety Gate Decision` & `Run Status`
+2. `Empirical Test Table` (`Stage | Command | Outcome | Key Output`)
 3. `Empirical Surprises`
-4. `Dimension Score`: Empirical Runnability `R1` (`0–10`), Confidence `High|Medium|Low`.
+4. `Dimension Score`: Empirical Runnability (`0–10`, Confidence `High|Medium|Low`).
 
 ---
 
-## Subagent E: Baseline Value & Operability Auditor
+## Subagent E: Baseline Value & Setup Operability Auditor
 
-Prompt focus — **strictly separate Value from Operability**:
-1. **Part 1 — Named Baseline & Real Value (`B → A`, `ΔV = A - B`)**:
-   - Select concrete, realistic baselines (`B`, `0–10`) matching `<Target Archetype>` (split by scenario if value differs sharply across use cases).
-   - Judge net gain (`ΔV`) and clearly define **who benefits** vs **who does not**.
-2. **Part 2 — Prerequisite Cost, Operability & Adoption Friction (`R2`, `0–10`)**:
+Prompt focus — **strictly separate Value from Setup Friction**:
+1. **Part 1 — Named Alternative & Real Value**:
+   - Select concrete, realistic alternatives (`现有方案分`, `0–10`) matching `<Target Archetype>` (split by scenario only if value differs sharply across modules).
+   - Judge net gain (`实际提升 = 实测表现分 - 现有方案分`) and clearly state **who benefits** vs **who does not**.
+2. **Part 2 — Setup Friction & Operability**:
    - Evaluate total prerequisite cost (dependencies, data/evaluators, hardware/API budget, OS support, lock-in, safety defaults, packaging weight).
-   - If fixable setup/platform friction depresses out-of-the-box effectiveness (`A_oob`) by `>= 1.0` below working-environment potential (`A_pot`), report both with the exact precondition.
+   - If fixable setup/platform friction depresses out-of-the-box effectiveness by `>= 1.0` below working-environment potential, state both clearly with the exact precondition.
 
 Required Output Sections:
-1. `Named Baselines & Value Delta Table` (`Scenario | Named Baseline | B (0-10) | A_oob / A_pot | ΔV | Who Benefits`)
-2. `Prerequisite Cost, Operability & Friction Breakdown`
-3. `Minimum Viable Safe Trial Path` & `Gotchas`
-4. `Dimension Scores`: Value over Baseline (`0–10`) AND Operability `R2` (`0–10`), each with Confidence.
+1. `Named Alternative & Value Comparison` (`Scenario | Named Alternative | Baseline (0-10) | Actual (0-10) | Net Lift | Who Benefits`)
+2. `Prerequisite Cost, Platform & Safety Friction`
+3. `Minimum Safe Trial Steps` & `Gotchas`
+4. `Dimension Scores`: 相对现有方案价值 (`0–10`) AND Setup Operability (`0–10`), each with Confidence.

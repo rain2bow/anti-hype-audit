@@ -15,7 +15,7 @@ Rather than hunting for project-specific quirks, test every target against five 
 | **2** | **Default-Path Fidelity (默认路径检验)** | Does the **default out-of-the-box path** (default config, install command, branch, license, permissions) match what the README headlines? | Headline guardrails disabled by default; root metadata/license contradicted by core subpackages; default install broken or bloated; surprise side effects (auto-updates, telemetry, ad footers). |
 | **3** | **Output & Artifact Substance (产物与结果检验)** | Look directly at what the project actually **produces or ships** (examples, checkpoints, demos, test outputs). Is it coherent, generalizable, and maintainable? | Brittle/repetitive/overfitted generated artifacts; broken formatting or dead UI controls in examples; screenshot-only illusions with no reproducible inputs; unmaintainable patch accumulation instead of clean abstraction. |
 | **4** | **Mechanism Integrity (机制闭环检验)** | Does the core mechanism actually close the loop as claimed, or does a load-bearing step silently degrade to stubs, heuristics, manual labor, or circular self-checking? | Buzzword laundering over trivial control flow; circular/gameable evaluation signals; claimed memory/automation that never feeds back into execution; mock/stubbed core paths. |
-| **5** | **Named-Baseline Delta (基线增量检验)** | Against a concrete, realistic alternative (`B`) a user would otherwise use, does the actual result (`A`) deliver net gain (`ΔV = A - B`), and for whom? | Marginal or negative lift once real alternatives are named; high complexity theater for trivial gains; solution looking for a problem. |
+| **5** | **Named-Baseline Delta (对照方案增量检验)** | Against a concrete, realistic alternative a user would otherwise use, does the actual result deliver genuine net gain, and for whom? | Marginal or negative lift once real alternatives are named; high complexity theater for trivial gains; solution looking for a problem. |
 
 ---
 
@@ -25,7 +25,7 @@ Classify the target in Phase 1 into **one primary archetype** (plus optional sec
 
 ### Archetype 1: Academic Research / Optimization / Eval Framework (`research_framework`)
 *Examples: paper repos, prompt/skill/agent optimizers, training loops, benchmark harnesses.*
-- **Default Baseline (`B`)**: Traditional/manual workflow or the paper's named baseline.
+- **Default Baseline (对照现有方案)**: Traditional/manual workflow or the paper's named baseline.
 - **Key Focus**:
   1. **Benchmark-to-Reality Transfer**: Are headline metrics reproducible from this repo (data, splits, scripts), and does the method still work when the user lacks a pre-built objective verifier?
   2. **Feedback Signal Integrity**: When objective ground truth is absent, does scoring resist gaming/reward-hacking and avoid circular self-judging?
@@ -33,7 +33,7 @@ Classify the target in Phase 1 into **one primary archetype** (plus optional sec
 
 ### Archetype 2: Developer Tool / Application / Library (`tool_or_app`)
 *Examples: CLI tools, SDKs, agent harnesses, web/desktop apps, MCP servers, monorepos.*
-- **Default Baseline (`B`)**: Mature open-source or first-party standard tool in the same category.
+- **Default Baseline (对照现有方案)**: Mature open-source or first-party standard tool in the same category.
 - **Key Focus**:
   1. **Architecture & Independence**: Real core engineering vs thin glue; self-hosting viability vs opaque cloud/API lock-in; clean dependency and license consistency across sub-modules.
   2. **Operational & Safety Posture**: Cross-platform compatibility, test authenticity (behavior tests vs mocks/flaky skips), error handling on non-happy paths, and sandbox/permission/credential boundaries.
@@ -41,7 +41,7 @@ Classify the target in Phase 1 into **one primary archetype** (plus optional sec
 
 ### Archetype 3: Agent Skill / Prompt & Workflow Spec (`agent_skill`)
 *Examples: `SKILL.md` bundles, design/domain methodology specs, hybrid skill+script packages.*
-- **Default Baseline (`B`)**: Vanilla frontier LLM with a concise direct prompt, or simple team conventions.
+- **Default Baseline (对照现有方案)**: Vanilla frontier LLM with a concise direct prompt, or simple team conventions.
 - **Key Focus**:
   1. **Knowledge Delta (Not LOC)**: Does it encode non-obvious domain craft, concrete invariants, edge-case traps, or deterministic helper scripts that a base model reliably misses — vs generic platitudes wrapped in personas?
   2. **Executable vs Prose Boundary**: Are claimed automated checks/pipelines backed by real runnable scripts, or purely rhetorical LLM self-review?
@@ -49,7 +49,7 @@ Classify the target in Phase 1 into **one primary archetype** (plus optional sec
 
 ### Archetype 4: Wrapper / Demo / Showcase / Template (`wrapper_or_demo`)
 *Examples: API wrappers, starter kits, UI design explorations, proof-of-concept prototypes.*
-- **Default Baseline (`B`)**: Calling the upstream library/API directly or using standard starter templates.
+- **Default Baseline (对照现有方案)**: Calling the upstream library/API directly or using standard starter templates.
 - **Key Focus**:
   1. **Net Wrapper Thickness**: Does it add genuine orchestration, state, validation, or UX beyond forwarding calls to upstream libraries?
   2. **Scope Honesty**: Is it transparently scoped as a demo/reference, or marketed as a production drop-in replacement while covering only hardcoded happy paths?
@@ -60,7 +60,7 @@ Classify the target in Phase 1 into **one primary archetype** (plus optional sec
 
 An audit that dismisses everything is itself hype. Explicitly protect these legitimate cases:
 
-1. **Small & Honest Utility**: Concise code that solves one concrete pain point reliably and states its scope plainly → Low `ΔH`, judge value fairly against its real baseline.
+1. **Small & Honest Utility**: Concise code that solves one concrete pain point reliably and states its scope plainly → Low hype gap, judge value fairly against its real baseline.
 2. **Focused Pure-Markdown Skill**: Zero code files, *yet* encodes crisp, non-obvious domain craft that measurably improves model outputs → Never penalize for `code = 0`; evaluate on knowledge delta, loadability, and prose-vs-execution honesty.
-3. **Transparent Experimental Prototype**: Author openly flags alpha/WIP/data-loss/weak-model limits → Give explicit honesty credit on `ΔH`; reflect immaturity in `A` and `R` instead.
-4. **Uneven Multi-Module Repo**: When parts of a repo are deeply engineered while other parts are weak or over-marketed, split the B/C/A table by capability/scenario instead of smearing everything into one cynical verdict.
+3. **Transparent Experimental Prototype**: Author openly flags alpha/WIP/data-loss/weak-model limits → Give explicit honesty credit; reflect immaturity in actual effectiveness and runnability instead.
+4. **Uneven Multi-Module Repo**: When parts of a repo are deeply engineered while other parts are weak or over-marketed, split the scenario table by capability instead of smearing everything into one cynical verdict.
