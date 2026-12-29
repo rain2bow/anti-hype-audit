@@ -91,9 +91,9 @@ Combine **实际提升 (Net Value Lift)** and **宣传水分 (Hype Gap)**, modul
 
 ---
 
-## 4. Five Non-Overlapping Chart Dimensions (`0–10`, Shown in Visual Chart)
+## 4. Five Non-Overlapping Chart Dimensions (`0–10`, Shown in Radar Chart)
 
-Use these exact 5 distinct dimensions in the report's Mermaid `xychart-beta` chart and summary table (no redundant sub-tables):
+Use these exact 5 distinct dimensions in the report's Mermaid `radar-beta` radar chart and summary table (no redundant sub-tables):
 
 | Dimension | What It Measures (Distinct Scope) |
 | :--- | :--- |

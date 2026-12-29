@@ -5,7 +5,7 @@ Use this structure for final Markdown reports saved to disk. Write in the user's
 ## Strict Readability Rules (Must Follow)
 1. **No single-letter jargon or invented codes in the report body**: Never write `B`, `C`, `A`, `A_oob`, `A_pot`, `ΔV`, `ΔH`, `F%`, `R`, `R1`, `R2`, `L0–L3`, `VERIFIED_PASS`, `PARTIAL_BUGS`, `BLOCKED_ENV`, or `BROKEN_OOB` in prose or headings. Always use plain, self-explanatory terms (e.g., `现有方案` / `作者宣传` / `实测表现` / `实际提升` / `宣传水分` / `承诺兑现度` / `上手与运行` / `实测通过` / `受限于本机环境未全跑`).
 2. **Verdict first, in plain language**: Section 1 must give the clear conclusion in 3 plain sentences without forcing the reader to learn any scoring formula.
-3. **Visual data charts upfront**: Always include the two Mermaid `xychart-beta` charts (5-dimension profile + Existing vs Actual vs Claimed bar comparison) plus a compact progress-bar table so readers grasp the whole audit in 10 seconds both in rendered Markdown and plain text.
+3. **Visual data charts upfront**: Always include the Mermaid `radar-beta` 5-dimension radar chart + Mermaid `xychart-beta` Existing vs Actual vs Claimed bar comparison + a compact progress-bar table so readers grasp the whole audit in 10 seconds both in rendered Markdown and plain text.
 4. **No redundant tables**: Keep the 5 dimensions mutually distinct; only add a multi-scenario breakdown table when the repo has genuinely uneven modules/scenarios.
 
 ```markdown
@@ -30,14 +30,18 @@ Use this structure for final Markdown reports saved to disk. Write in the user's
 
 ## 2. 多维评分与直观对比
 
-### 2.1 五维能力体检（0–10 分，越高越好）
+### 2.1 五维能力雷达图（0–10 分，越靠外越好）
 
 ```mermaid
-xychart-beta
-    title "五维能力体检（0–10 分）"
-    x-axis ["相对价值", "上手运行", "宣传可信", "技术深度", "工程完整"]
-    y-axis "分数" 0 --> 10
-    bar [X.X, X.X, X.X, X.X, X.X]
+---
+title: "五维能力体检（0–10 分）"
+---
+radar-beta
+    axis val["相对价值"], run["上手运行"], honest["宣传可信"], tech["技术深度"], eng["工程完整"]
+    curve score["本项目实测"]{X.X, X.X, X.X, X.X, X.X}
+    max 10
+    min 0
+    graticule polygon
 ```
 
 ### 2.2 现有方案 vs 实测表现 vs 作者宣传（0–10 分）

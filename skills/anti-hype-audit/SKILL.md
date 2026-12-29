@@ -86,7 +86,7 @@ After subagents report back, read [references/scoring-rubric.md](./references/sc
 
 1. Read [references/report-template.md](./references/report-template.md) and write the complete audit report to a Markdown file in the user's workspace (`anti-hype-report-<slug>.md`, or user-specified path):
    - **Start with the plain-language verdict** (no single-letter abbreviations like `B/C/A/ΔV/ΔH/F/R/L0–L3` or raw English status codes in prose).
-   - **Include both Mermaid `xychart-beta` charts** (5-dimension capability chart + Existing vs Actual vs Claimed comparison chart) plus the compact progress-bar summary table.
+   - **Include both Mermaid charts** (5-dimension `radar-beta` radar chart + Existing vs Actual vs Claimed `xychart-beta` bar comparison) plus the compact progress-bar summary table.
    - Keep sections concise and evidence-cited (`file:line` and verbatim command output).
 2. **Persist structured audit results** into the local SQLite database (optional for one-off audits, recommended for daily/batch tracking or exporting to a dashboard/Bench site):
    ```bash
