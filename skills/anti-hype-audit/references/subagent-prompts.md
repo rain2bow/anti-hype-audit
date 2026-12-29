@@ -36,6 +36,7 @@ Hard Rules:
 4. Keep THREE questions strictly separate: (1) Value over a named alternative, (2) Runnability & setup friction, (3) Marketing honesty vs actual code.
 5. Apply the 5 Universal Checks and the lens for `<Target Archetype>` in `references/hype-patterns.md`.
 6. Use plain, self-explanatory names (Baseline Score / Claimed Score / Actual Score / Net Lift / Hype Gap / Runnability) — never emit unexplained single-letter abbreviations in prose. Use 0–10 scales (0.5 step) with [low–high] intervals and Confidence (High|Medium|Low).
+7. Static scan numbers (LOC, test ratio, TODO/FIXME count, marketing-word frequency) are ONLY starting clues to locate anomalies — NEVER score up or down from raw counts alone. Always inspect source to check whether large LOC is real substance or bloat, whether TODOs/stubs actually block the core execution path, and whether marketing words contradict code (vs. fulfilled claims or quoted counter-examples).
 ```
 
 ---

@@ -109,4 +109,5 @@ Use these exact 5 distinct dimensions in the report's Mermaid `radar-beta` radar
 
 1. **Evidence Precedence**: `Observed Command Output > Primary Source Code > Tests & Manifests > README Claims`.
 2. **Anti-Cynicism Guardrail**: Small utilities, focused pure-Markdown skills with concrete domain craft, and candidly labeled prototypes must NOT be penalized on 宣传可信度 for being small or experimental — reflect maturity/scope honestly in 实测表现 and 上手与运行 instead.
-3. **Progress Bar Helper** (for the plain-text fallback column in the report table): round score to nearest integer `k` (`0–10`) and render `█` × `k` + `░` × `(10 - k)` (e.g., `8.0` → `████████░░`).
+3. **Static Metrics Are Entry Clues, Not Verdicts**: Never reward or penalize raw static counts (LOC, test ratio, TODO totals, marketing-word frequency) in isolation — a clean 200-line tool can beat a 20,000-line bloated codebase, mature repos legitimately carry non-critical TODOs, and marketing terms only count as hype when contradicted by actual source/runtime behavior.
+4. **Progress Bar Helper** (for the plain-text fallback column in the report table): round score to nearest integer `k` (`0–10`) and render `█` × `k` + `░` × `(10 - k)` (e.g., `8.0` → `████████░░`).
