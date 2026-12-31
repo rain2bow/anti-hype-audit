@@ -14,6 +14,7 @@ Use this structure for final Markdown reports saved to disk. Write in the user's
 > **项目地址**：`<URL 或压缩包/本地路径>`  
 > **项目类型**：`<科研/优化框架 | 实用工具/应用 | Agent Skill | 封装壳/演示原型>`  
 > **审计日期**：`<YYYY-MM-DD>` · **版本快照**：`<分支 @ commit / 文件名>`  
+> **中间暂存目录**：`<work_dir>`（默认保留 `inventory.json`、`static_scan.json`、拉取源码与实测日志供复核；确认不再需要后可清理）  
 > **证据说明**：`<一句话说明哪些已源码+实测核验、哪些因本机缺环境未复现>`
 
 ---

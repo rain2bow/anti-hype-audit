@@ -94,8 +94,8 @@ After subagents report back, read [references/scoring-rubric.md](./references/sc
    ```
    Required `audit_result.json` fields: `target_key`, `target_name`, `archetype`, `baseline_name`, `b_score`, `c_score`, `a_oob`, `runnability`, `run_status`, `grade`, `confidence`, `tldr` (optional: `repo_url`, `commit_sha`, `a_pot`, `scenarios`, `report_path`, `audited_at`). `delta_v`, `delta_h`, `fulfillment`, enum validity, and the `R < 5.0` grade cap are enforced deterministically.
    Use `audit_store.py list`, `history`, or `export --out audits.json` to inspect stored verdicts or feed downstream static dashboards.
-3. Clean up temporary scratch files if created inside the workspace.
-4. Present a concise plain-language summary in chat showing the final verdict, key numbers, top findings, and clickable link to the saved `.md` report.
+3. **Keep temporary artifacts by default (do NOT auto-delete)**: Preserve `<work_dir>` (containing `inventory.json`, `static_scan.json`, fetched/extracted source, and intermediate verification outputs) so the user can inspect intermediate evidence directly.
+4. Present a concise plain-language summary in chat showing the final verdict, key numbers, top findings, clickable link to the saved `.md` report, and the preserved `<work_dir>` path — then **explicitly ask the user whether they want to clean up `<work_dir>`**, and delete it only if the user confirms.
 
 ## Batch & Daily Incremental Auditing
 
